@@ -122,6 +122,18 @@
       "notes": "Azure South Central US - ERCOT grid, same carbon intensity as on-prem TX datacenter. PUE 1.18 (Microsoft published). Microsoft matches 100% renewable energy annually."
     },
     {
+      "name": "do-nyc1",
+      "provider": "DigitalOcean",
+      "location": "New York City, USA",
+      "watttime_region": "NYISO",
+      "electricity_maps_zone": "US-NY-NYIS",
+      "eia_respondent": "NYIS",
+      "fallback_intensity_gco2_kwh": 215,
+      "renewable_percent": 27,
+      "typical_best_hours": "11:00-16:00 local (wind + hydro peak)",
+      "notes": "NYISO grid. EPA eGRID 2023 NYUP ~215 gCO2/kWh. Significant nuclear (~30%) and hydro keep intensity lower than national average."
+    },
+    {
       "name": "CAISO_NORTH",
       "provider": "WattTime",
       "location": "Northern California, USA",

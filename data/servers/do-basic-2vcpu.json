@@ -1,0 +1,54 @@
+{
+  "name": "DigitalOcean Basic 2vCPU",
+  "provider": "DigitalOcean",
+  "instance_type": "do-basic-2vcpu",
+  "description": "DigitalOcean Basic shared-CPU droplet (2 vCPU / 2 GB RAM / 60 GB SSD)",
+  "specifications": {
+    "vcpus": 2,
+    "vcpus_total": 24,
+    "memory_gb": 2,
+    "memory_total_gb": 192,
+    "cpu_model": "Intel Xeon E5-2650 v4 (estimated — DigitalOcean does not publish host specs)",
+    "cpu_tdp_watts": 105,
+    "storage_type": "NVMe SSD",
+    "network_bandwidth_gbps": 1
+  },
+  "embodied_carbon": {
+    "cpu": {
+      "gco2e": 8750,
+      "source": "Boavizta estimate — Intel Xeon E5-2650 v4 × 1 socket, allocated share 2/24 vCPUs",
+      "notes": "Shared vCPU — allocated proportional to vCPU ratio"
+    },
+    "memory": {
+      "gco2e_per_gb": 12.5,
+      "total_gco2e": 25,
+      "source": "CCF — DDR4, 2 GB allocated share"
+    },
+    "storage": {
+      "gco2e": 960,
+      "source": "NVMe SSD embodied emissions — 60 GB allocated"
+    },
+    "motherboard_chipset": {
+      "gco2e": 5417,
+      "source": "CCF baseline server — allocated share 2/24"
+    },
+    "network_card": {
+      "gco2e": 1000,
+      "source": "Standard NIC — allocated share"
+    },
+    "total_server_embodied_gco2e": 400000,
+    "allocated_share_gco2e": 16152,
+    "allocation_method": "vCPU ratio (2/24)"
+  },
+  "lifespan": {
+    "years": 4,
+    "hours": 35040,
+    "seconds": 126144000
+  },
+  "pue": {
+    "value": 1.2,
+    "source": "DigitalOcean estimated — PUE not publicly disclosed"
+  },
+  "regions_available": ["do-nyc1", "do-sfo3", "do-lon1", "do-ams3", "do-sgp1"],
+  "cost_per_hour_usd": 0.025
+}

@@ -30,6 +30,7 @@ import requests as http
 from providers import (
     Providers, build_providers,
     ADOProvider, GA4Provider,
+    CloudflareFunctionalUnitProvider, DigitalOceanMetricsProvider,
 )
 
 # ── app ───────────────────────────────────────────────────────────────────────
@@ -67,6 +68,23 @@ GRID_PROVIDER   = os.getenv("GRID_PROVIDER", "electricitymaps").lower()
 
 # GA4_PROPERTY_ID kept for startup logging; actual cache lives in GA4Provider instance
 GA4_PROPERTY_ID = os.getenv("GA4_PROPERTY_ID", "")
+
+# ── EIA Open Data API ─────────────────────────────────────────────────────────
+# Free key: https://www.eia.gov/opendata/register.php
+# Used as a fallback grid intensity source for US regions (NYISO, ERCOT, etc.)
+# when Electricity Maps / WattTime return static-fallback.
+# Region opt-in: set "eia_respondent" in grid-regions.json (e.g. "NYIS" for NYISO)
+EIA_API_KEY = os.getenv("EIA_API_KEY", "")
+
+# ── Cloudflare Analytics ──────────────────────────────────────────────────────
+# CF_API_TOKEN: API token with Zone Analytics Read scope
+# Zone ID per app goes in the app's config.json as cf_zone_id (not a secret)
+CF_API_TOKEN = os.getenv("CF_API_TOKEN", "")
+
+# ── DigitalOcean Monitoring ───────────────────────────────────────────────────
+# DO_API_TOKEN: personal access token with read scope
+# Droplet ID per app goes in the app's config.json as do_droplet_id (not a secret)
+DO_API_TOKEN = os.getenv("DO_API_TOKEN", "")
 
 # ── Azure DevOps CI/CD ────────────────────────────────────────────────────────
 # ADO_ORGS:       comma-separated collection/org names
@@ -142,10 +160,15 @@ def _get_providers() -> Providers:
     """Return the module-level Providers instance, building it on first call."""
     global _providers
     if _providers is None:
+        apps_configs = {name: data["config"] for name, data in _apps_cache.items()}
         _providers = build_providers(
             pod_patterns    = APP_POD_PATTERNS,
             app_deployments = APP_DEPLOYMENTS,
             app_namespace   = APP_NAMESPACE,
+            cf_api_token    = CF_API_TOKEN,
+            do_api_token    = DO_API_TOKEN,
+            apps_configs    = apps_configs,
+            eia_api_key     = EIA_API_KEY,
         )
     return _providers
 
@@ -279,8 +302,18 @@ def _exec_prometheus_query(promql: str) -> dict | None:
 # ══════════════════════════════════════════════════════════════════════════════
 
 def _fetch_grid(em_zone: str | None, fallback_gco2: float,
-                watttime_region: str | None = None) -> dict:
-    return _get_providers().grid.get_intensity(em_zone, watttime_region, fallback_gco2)
+                watttime_region: str | None = None,
+                eia_respondent: str | None = None) -> dict:
+    p = _get_providers()
+    result = p.grid.get_intensity(em_zone, watttime_region, fallback_gco2)
+    # EIA is a secondary fallback: only called when the primary provider
+    # returns static-fallback and the region has an EIA respondent code.
+    if result["source"] == "static-fallback" and eia_respondent and p.eia:
+        eia_result = p.eia.get_intensity(em_zone, watttime_region, fallback_gco2,
+                                         eia_respondent=eia_respondent)
+        if eia_result["source"] != "static-fallback":
+            return eia_result
+    return result
 
 
 def get_live_metrics_for_app(app_name: str) -> dict | None:
@@ -296,6 +329,15 @@ def _fetch_ga_views_per_hour(app_name: str) -> float | None:
     config = (_apps_cache.get(app_name) or {}).get("config", {})
     for fu in p.functional_units:
         if isinstance(fu, GA4Provider):
+            return fu.get_units_per_hour(app_name, config)
+    return None
+
+
+def _fetch_cf_views_per_hour(app_name: str) -> float | None:
+    p = _get_providers()
+    config = (_apps_cache.get(app_name) or {}).get("config", {})
+    for fu in p.functional_units:
+        if isinstance(fu, CloudflareFunctionalUnitProvider):
             return fu.get_units_per_hour(app_name, config)
     return None
 
@@ -340,7 +382,7 @@ def calculate_sci_for_app(app_name: str, duration_hours: float = 1.0, use_live_m
     if use_live_metrics:
         live = get_live_metrics_for_app(app_name)
 
-    metrics_source = "prometheus-live" if live else "static-config"
+    metrics_source = live["source"] if live else "static-config"
 
     # ── extract config ────────────────────────────────────────────────────────
     server_type = config["server_config"]["server_type"]
@@ -383,6 +425,7 @@ def calculate_sci_for_app(app_name: str, duration_hours: float = 1.0, use_live_m
                 em_zone=region_info.get("electricity_maps_zone"),
                 fallback_gco2=region_info["fallback_intensity_gco2_kwh"],
                 watttime_region=region_info.get("watttime_region"),
+                eia_respondent=region_info.get("eia_respondent"),
             )
     
     intensity = grid["intensity_gco2_kwh"]
@@ -426,8 +469,9 @@ def calculate_sci_for_app(app_name: str, duration_hours: float = 1.0, use_live_m
     carbon = carbon_op + carbon_emb
     
     # 15. SCI — use live functional unit count when available
-    #     GA4 for web apps; ADO Builds API for the CI/CD pipeline app
+    #     Priority: ADO → Cloudflare → GA4 → config-estimate
     ga_views_per_hour = _fetch_ga_views_per_hour(app_name) if use_live_metrics else None
+    cf_views_per_hour = _fetch_cf_views_per_hour(app_name) if use_live_metrics else None
     ado_runs_per_hour = (
         _fetch_ado_runs_per_hour()
         if use_live_metrics and app_name == "AzureDevOps"
@@ -437,6 +481,9 @@ def calculate_sci_for_app(app_name: str, duration_hours: float = 1.0, use_live_m
     if ado_runs_per_hour is not None:
         fu_count = ado_runs_per_hour * duration_hours
         fu_source = "azure-devops-live"
+    elif cf_views_per_hour is not None:
+        fu_count = cf_views_per_hour * duration_hours
+        fu_source = "cloudflare-live"
     elif ga_views_per_hour is not None:
         fu_count = ga_views_per_hour * duration_hours
         fu_source = "google-analytics-live"
@@ -1026,6 +1073,7 @@ def compare_all():
                     em_zone=region.get("electricity_maps_zone"),
                     fallback_gco2=region["fallback_intensity_gco2_kwh"],
                     watttime_region=region.get("watttime_region"),
+                    eia_respondent=region.get("eia_respondent"),
                 )
             region_intensities.append({
                 "name": region["name"],

@@ -47,6 +47,9 @@ services:
       - ADO_PROJECTS=${ADO_PROJECTS:-}
       - LANGUAGE_OPTIMIZER_URL=http://language-optimizer:8000
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - EIA_API_KEY=${EIA_API_KEY:-}
+      - CF_API_TOKEN=${CF_API_TOKEN:-}
+      - DO_API_TOKEN=${DO_API_TOKEN:-}
     volumes:
       - ./data:/app/data:ro
       - ${KUBECONFIG_DIR:-./ucp-bundle}:/app/kubeconfig:ro
