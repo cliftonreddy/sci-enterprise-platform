@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar } from 'recharts';
+import { useState, useEffect, useRef } from 'react';
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from 'recharts';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // DESIGN TOKENS - corporate enterprise theme
@@ -10,6 +10,40 @@ const T = {
   amber: '#ed8936', red: '#f56565', purple: '#9f7aea',
 };
 
+// ══════════════════════════════════════════════════════════════════════════════
+// EPA CARBON EQUIVALENTS — source: EPA Greenhouse Gas Equivalencies Calculator
+// https://www.epa.gov/energy/greenhouse-gas-equivalencies-calculator
+// ══════════════════════════════════════════════════════════════════════════════
+const EPA = {
+  gCO2_per_car_year:        4_600_000,  // average passenger vehicle
+  gCO2_per_tree_year:          21_000,  // urban tree sequestration
+  gCO2_per_mile_driven:           404,
+  gCO2_per_smartphone_charge:    8.22,
+  kWh_per_home_year:            7_200,  // average US home
+  kWh_per_home_hour:        7_200 / 8_760,
+};
+
+function carbonEquivalent(gCO2) {
+  if (gCO2 <= 0) return null;
+  if (gCO2 >= EPA.gCO2_per_car_year)
+    return `≈ ${(gCO2 / EPA.gCO2_per_car_year).toFixed(1)} cars driven for a year`;
+  if (gCO2 >= EPA.gCO2_per_tree_year)
+    return `≈ ${(gCO2 / EPA.gCO2_per_tree_year).toFixed(1)} trees needed to offset`;
+  if (gCO2 >= EPA.gCO2_per_mile_driven)
+    return `≈ ${(gCO2 / EPA.gCO2_per_mile_driven).toFixed(0)} miles driven`;
+  return `≈ ${(gCO2 / EPA.gCO2_per_smartphone_charge).toFixed(0)} smartphone charges`;
+}
+
+function energyEquivalent(kWh) {
+  if (kWh <= 0) return null;
+  if (kWh >= EPA.kWh_per_home_year)
+    return `≈ powers ${(kWh / EPA.kWh_per_home_year).toFixed(1)} homes for a year`;
+  const hours = kWh / EPA.kWh_per_home_hour;
+  if (hours >= 1)
+    return `≈ powers a home for ${hours.toFixed(1)} hours`;
+  return `≈ powers a home for ${(hours * 60).toFixed(0)} minutes`;
+}
+
 const LOADING_STEPS = [
   'Fetching carbon intensity data…',
   'Loading application metrics…',
@@ -18,7 +52,7 @@ const LOADING_STEPS = [
   'Retrieving server hardware specs…',
   'Aggregating functional units…',
   'Building optimisation recommendations…',
-  'Preparing enterprise dashboard…',
+  'Preparing FairScore dashboard…',
 ];
 
 const GLOBES = ['🌍', '🌎', '🌏'];
@@ -42,11 +76,16 @@ function LoadingGlobe() {
         <div style={{ fontSize:72, lineHeight:1, marginBottom:24, userSelect:'none' }}>
           {GLOBES[frame]}
         </div>
-        <div style={{
-          color:T.text, fontSize:17, fontWeight:600, marginBottom:10,
-          letterSpacing:'0.01em',
-        }}>
-          Enterprise SCI Platform
+        <div style={{ marginBottom:10 }}>
+          <div style={{
+            color:T.text, fontSize:22, fontWeight:700,
+            letterSpacing:'-0.01em',
+          }}>
+            Fair<span style={{ color:T.green }}>Score</span>
+          </div>
+          <div style={{ color:T.dim, fontSize:12, letterSpacing:'0.04em', textTransform:'uppercase' }}>
+            Enterprise SCI Platform
+          </div>
         </div>
         <div style={{
           color:T.blue, fontSize:13, fontFamily:'JetBrains Mono,monospace',
@@ -410,7 +449,10 @@ export default function App() {
       <div style={{ background:T.surf, borderBottom:`1px solid ${T.border}`, padding:'14px 24px', display:'flex', alignItems:'center', justifyContent:'space-between', position:'sticky', top:0, zIndex:10 }}>
         <div style={{ display:'flex', alignItems:'center', gap:12 }}>
           <span style={{ fontSize:20 }}>🌍</span>
-          <span style={{ fontWeight:700, fontSize:18 }}>Enterprise <span style={{ color:T.green }}>SCI</span> Platform</span>
+          <div>
+            <span style={{ fontWeight:700, fontSize:20 }}>Fair<span style={{ color:T.green }}>Score</span></span>
+            <span style={{ fontSize:11, color:T.dim, marginLeft:8, textTransform:'uppercase', letterSpacing:'0.04em' }}>Enterprise SCI Platform</span>
+          </div>
           <Badge color={T.purple}>Multi-App Comparison</Badge>
         </div>
         <div style={{ display:'flex', gap:8, alignItems:'center' }}>
@@ -472,8 +514,13 @@ export default function App() {
                     <div><span style={{ color:T.dim }}>Mem:</span> <strong>{fmt(app.memory_utilization_percent, 1)}</strong>%</div>
                   </div>
                   
+                  {carbonEquivalent(app.carbon_gco2e) && (
+                    <div style={{ marginTop:10, fontSize:11, color:T.dim, fontStyle:'italic' }}>
+                      🌍 {carbonEquivalent(app.carbon_gco2e)}
+                    </div>
+                  )}
                   {item.recommendations?.length > 0 && (
-                    <div style={{ marginTop:12, padding:'6px 10px', background:T.amber+'18', border:`1px solid ${T.amber}40`, borderRadius:4, fontSize:11, color:T.amber, display:'flex', alignItems:'center', gap:6 }}>
+                    <div style={{ marginTop:8, padding:'6px 10px', background:T.amber+'18', border:`1px solid ${T.amber}40`, borderRadius:4, fontSize:11, color:T.amber, display:'flex', alignItems:'center', gap:6 }}>
                       💡 {item.recommendations.length} optimization{item.recommendations.length>1?'s':''} available
                     </div>
                   )}
@@ -508,6 +555,11 @@ export default function App() {
                   <Metric label="Operational (O)" value={fmtLarge(selectedApp.carbon_operational_gco2e)} unit="gCO₂eq" color={T.red}/>
                   <Metric label="Embodied (M)" value={fmtLarge(selectedApp.carbon_embodied_gco2e)} unit="gCO₂eq" color={T.purple}/>
                 </div>
+                {carbonEquivalent(selectedApp.carbon_gco2e) && (
+                  <div style={{ marginTop:12, padding:'8px 12px', background:T.green+'12', border:`1px solid ${T.green}30`, borderRadius:6, fontSize:12, color:T.green }}>
+                    🌍 {carbonEquivalent(selectedApp.carbon_gco2e)} <span style={{ color:T.dim }}>(per hour)</span>
+                  </div>
+                )}
               </Card>
 
               {/* KEY METRICS */}
@@ -518,8 +570,13 @@ export default function App() {
                   <Metric label="Server Count" value={selectedApp.server_count} unit="instances" color={T.text}/>
                   <Metric label="Functional Unit" value={fmtLarge(selectedApp.functional_unit_count)} unit={selectedApp.functional_unit} color={T.green}/>
                 </div>
+                {energyEquivalent(selectedApp.total_energy_kwh) && (
+                  <div style={{ marginTop:12, padding:'8px 12px', background:T.amber+'12', border:`1px solid ${T.amber}30`, borderRadius:6, fontSize:12, color:T.amber }}>
+                    ⚡ {energyEquivalent(selectedApp.total_energy_kwh)} <span style={{ color:T.dim }}>(per hour)</span>
+                  </div>
+                )}
                 {selectedApp.cost_usd && (
-                  <div style={{ marginTop:16, padding:12, background:T.surf2, borderRadius:6, display:'flex', justifyContent:'space-between', alignItems:'center' }}>
+                  <div style={{ marginTop:12, padding:12, background:T.surf2, borderRadius:6, display:'flex', justifyContent:'space-between', alignItems:'center' }}>
                     <span style={{ fontSize:12, color:T.dim }}>Est. Cost (1 hour)</span>
                     <span style={{ fontSize:20, fontWeight:700, color:T.green }}>${fmt(selectedApp.cost_usd)}</span>
                   </div>
@@ -938,7 +995,7 @@ export default function App() {
               <XAxis dataKey="name" tick={{ fill:T.dim, fontSize:11 }} angle={-45} textAnchor="end" height={80}/>
               <YAxis tick={{ fill:T.dim, fontSize:11 }} label={{ value:'gCO₂eq/kWh', angle:-90, position:'insideLeft', fill:T.dim, fontSize:12 }}/>
               <Tooltip contentStyle={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:6, fontSize:12 }}
-                       formatter={(v,n,p) => [
+                       formatter={(v,_,p) => [
                          `${v} gCO₂/kWh (${p.payload.renewable_percent}% renewable)`,
                          p.payload.location
                        ]}/>
