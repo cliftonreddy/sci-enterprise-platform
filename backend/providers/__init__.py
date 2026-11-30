@@ -85,7 +85,9 @@ class Providers:
     metrics:          MetricsProvider
     functional_units: list[FunctionalUnitProvider]   # tried in priority order
     replicas:         ReplicaProvider
-    eia:              EIAGridIntensityProvider | None = None
+    eia:              EIAGridIntensityProvider  | None = None
+    em:               ElectricityMapsProvider  | None = None
+    wt:               WattTimeProvider         | None = None
 
 
 def build_providers(
@@ -193,6 +195,10 @@ def build_providers(
         replicas = NullReplicaProvider()
 
     eia = EIAGridIntensityProvider(api_key=eia_api_key) if eia_api_key else None
+    # Always initialise EM and WattTime if credentials are present — the UI
+    # lets the user pick the provider per request; both may be needed.
+    em  = ElectricityMapsProvider(em_token)           if em_token            else None
+    wt  = WattTimeProvider(wt_user, wt_pass)          if (wt_user and wt_pass) else None
 
     return Providers(
         grid             = grid,
@@ -200,4 +206,6 @@ def build_providers(
         functional_units = fu_list,
         replicas         = replicas,
         eia              = eia,
+        em               = em,
+        wt               = wt,
     )

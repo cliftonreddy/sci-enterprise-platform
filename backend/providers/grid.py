@@ -18,7 +18,8 @@ import requests as http
 from .base import GridIntensityProvider, GridIntensityResult
 
 
-_CACHE_TTL = 900  # 15 min — grid intensity changes slowly
+_CACHE_TTL        = 900   # 15 min — grid intensity changes slowly
+_HEALTH_CHECK_TTL = 300   # 5 min — re-probe credentials no more than once per 5 min
 
 
 class ElectricityMapsProvider(GridIntensityProvider):
@@ -28,6 +29,8 @@ class ElectricityMapsProvider(GridIntensityProvider):
         self._token    = token
         self._base_url = base_url
         self._cache: dict[str, tuple[dict, float]] = {}  # zone → (result, ts)
+        self._health_ok: bool | None = None
+        self._health_ts: float = 0.0
 
     def get_intensity(
         self,
@@ -68,6 +71,22 @@ class ElectricityMapsProvider(GridIntensityProvider):
 
         return _static(fallback_gco2, em_zone)
 
+    def health_check(self) -> bool:
+        if time.time() - self._health_ts < _HEALTH_CHECK_TTL and self._health_ok is not None:
+            return self._health_ok
+        try:
+            r = http.get(
+                f"{self._base_url}/v3/carbon-intensity/latest",
+                headers={"auth-token": self._token},
+                params={"zone": "DE"},
+                timeout=5,
+            )
+            self._health_ok = r.status_code == 200
+        except Exception:
+            self._health_ok = False
+        self._health_ts = time.time()
+        return self._health_ok
+
 
 class WattTimeProvider(GridIntensityProvider):
     """Fetches live marginal carbon intensity from the WattTime v3 API."""
@@ -85,6 +104,8 @@ class WattTimeProvider(GridIntensityProvider):
         self._token_ts  = 0.0
         self._token_ttl = 1800
         self._cache: dict[str, tuple[dict, float]] = {}
+        self._health_ok: bool | None = None
+        self._health_ts: float = 0.0
 
     # ── token management ──────────────────────────────────────────────────────
     def _login(self) -> str | None:
@@ -146,6 +167,13 @@ class WattTimeProvider(GridIntensityProvider):
 
         return _static(fallback_gco2, watttime_region)
 
+    def health_check(self) -> bool:
+        if time.time() - self._health_ts < _HEALTH_CHECK_TTL and self._health_ok is not None:
+            return self._health_ok
+        self._health_ok = self._login() is not None
+        self._health_ts = time.time()
+        return self._health_ok
+
 
 class EIAGridIntensityProvider(GridIntensityProvider):
     """
@@ -177,9 +205,11 @@ class EIAGridIntensityProvider(GridIntensityProvider):
     }
 
     def __init__(self, api_key: str, cache_ttl: int = 3600) -> None:
-        self._key      = api_key
+        self._key       = api_key
         self._cache_ttl = cache_ttl
         self._cache: dict[str, tuple[GridIntensityResult, float]] = {}
+        self._health_ok: bool | None = None
+        self._health_ts: float = 0.0
 
     @property
     def name(self) -> str:
@@ -259,6 +289,29 @@ class EIAGridIntensityProvider(GridIntensityProvider):
         except Exception as exc:
             print(f"[eia] API error for {eia_respondent}: {exc}", flush=True)
             return _static(fallback_gco2, eia_respondent)
+
+    def health_check(self) -> bool:
+        if time.time() - self._health_ts < _HEALTH_CHECK_TTL and self._health_ok is not None:
+            return self._health_ok
+        try:
+            r = http.get(
+                self._BASE,
+                params={
+                    "api_key":              self._key,
+                    "frequency":            "hourly",
+                    "data[]":               "value",
+                    "facets[respondent][]": "ERCO",
+                    "sort[0][column]":      "period",
+                    "sort[0][direction]":   "desc",
+                    "length":               1,
+                },
+                timeout=5,
+            )
+            self._health_ok = r.status_code == 200
+        except Exception:
+            self._health_ok = False
+        self._health_ts = time.time()
+        return self._health_ok
 
 
 class StaticFallbackProvider(GridIntensityProvider):

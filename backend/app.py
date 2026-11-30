@@ -25,17 +25,31 @@ from collections import defaultdict
 
 from flask import Flask, Response, jsonify, request
 from flask_cors import CORS
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
 import requests as http
+
+import jwt
 
 from providers import (
     Providers, build_providers,
     ADOProvider, GA4Provider,
     CloudflareFunctionalUnitProvider, DigitalOceanMetricsProvider,
 )
+from providers.boavizta import get_embodied_carbon_gco2e
+import providers.pricing as _pricing
 
 # ── app ───────────────────────────────────────────────────────────────────────
 app  = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 1 * 1024 * 1024  # 1 MB POST body cap
 CORS(app)
+
+limiter = Limiter(
+    get_remote_address,
+    app=app,
+    default_limits=["60 per minute"],
+    storage_uri="memory://",
+)
 
 # ── paths ─────────────────────────────────────────────────────────────────────
 # Try Docker path first, fall back to relative path for local dev
@@ -64,17 +78,19 @@ EM_BASE         = "https://api.electricitymap.org"
 
 # ── Grid provider selection ──────────────────────────────────────────────────
 # GRID_PROVIDER=electricitymaps | watttime  (falls back to static-fallback if API fails)
-GRID_PROVIDER   = os.getenv("GRID_PROVIDER", "electricitymaps").lower()
+GRID_PROVIDER   = os.getenv("GRID_PROVIDER", "static").lower()
 
 # GA4_PROPERTY_ID kept for startup logging; actual cache lives in GA4Provider instance
 GA4_PROPERTY_ID = os.getenv("GA4_PROPERTY_ID", "")
 
-# ── EIA Open Data API ─────────────────────────────────────────────────────────
-# Free key: https://www.eia.gov/opendata/register.php
-# Used as a fallback grid intensity source for US regions (NYISO, ERCOT, etc.)
-# when Electricity Maps / WattTime return static-fallback.
-# Region opt-in: set "eia_respondent" in grid-regions.json (e.g. "NYIS" for NYISO)
+# ── Grid intensity providers ───────────────────────────────────────────────────
+# EIA — free US grid data; set eia_respondent in grid-regions.json per region
 EIA_API_KEY = os.getenv("EIA_API_KEY", "")
+# Electricity Maps — global live data (paid)
+EM_TOKEN    = os.getenv("ELECTRICITY_MAPS_TOKEN", "")
+# WattTime — marginal carbon intensity (paid)
+WT_USER     = os.getenv("WATTTIME_USER", "")
+WT_PASS     = os.getenv("WATTTIME_PASS", "")
 
 # ── Cloudflare Analytics ──────────────────────────────────────────────────────
 # CF_API_TOKEN: API token with Zone Analytics Read scope
@@ -85,6 +101,13 @@ CF_API_TOKEN = os.getenv("CF_API_TOKEN", "")
 # DO_API_TOKEN: personal access token with read scope
 # Droplet ID per app goes in the app's config.json as do_droplet_id (not a secret)
 DO_API_TOKEN = os.getenv("DO_API_TOKEN", "")
+
+# ── Live cloud pricing ────────────────────────────────────────────────────────
+# GCP_BILLING_API_KEY: read-only key for Cloud Billing API (free, no expiry)
+# ADMIN_UUID / JWT_SECRET: protect POST /api/admin/reload-prices
+GCP_BILLING_API_KEY = os.getenv("GCP_BILLING_API_KEY", "")
+ADMIN_UUID          = os.getenv("ADMIN_UUID", "")
+JWT_SECRET          = os.getenv("JWT_SECRET", "")
 
 # ── Azure DevOps CI/CD ────────────────────────────────────────────────────────
 # ADO_ORGS:       comma-separated collection/org names
@@ -169,6 +192,9 @@ def _get_providers() -> Providers:
             do_api_token    = DO_API_TOKEN,
             apps_configs    = apps_configs,
             eia_api_key     = EIA_API_KEY,
+            em_token        = EM_TOKEN,
+            wt_user         = WT_USER,
+            wt_pass         = WT_PASS,
         )
     return _providers
 
@@ -303,17 +329,45 @@ def _exec_prometheus_query(promql: str) -> dict | None:
 
 def _fetch_grid(em_zone: str | None, fallback_gco2: float,
                 watttime_region: str | None = None,
-                eia_respondent: str | None = None) -> dict:
+                eia_respondent: str | None = None,
+                eia_fallback_respondent: str | None = None,
+                grid_source: str = "static") -> dict:
+    """
+    Fetch grid carbon intensity for a region.
+
+    grid_source values:
+      "static"          — always return the hardcoded fallback value
+      "eia"             — EIA live data for US regions, static elsewhere
+      "electricitymaps" — Electricity Maps live data, static on failure
+      "watttime"        — WattTime live data, static on failure
+    """
+    _fallback = {"intensity_gco2_kwh": fallback_gco2, "source": "static-fallback",
+                 "region": em_zone or "unknown"}
     p = _get_providers()
-    result = p.grid.get_intensity(em_zone, watttime_region, fallback_gco2)
-    # EIA is a secondary fallback: only called when the primary provider
-    # returns static-fallback and the region has an EIA respondent code.
-    if result["source"] == "static-fallback" and eia_respondent and p.eia:
-        eia_result = p.eia.get_intensity(em_zone, watttime_region, fallback_gco2,
-                                         eia_respondent=eia_respondent)
-        if eia_result["source"] != "static-fallback":
-            return eia_result
-    return result
+
+    if grid_source == "eia":
+        if p.eia and (eia_respondent or eia_fallback_respondent):
+            respondent = eia_respondent or eia_fallback_respondent
+            result = p.eia.get_intensity(em_zone, watttime_region, fallback_gco2,
+                                         eia_respondent=respondent)
+            if result["source"] != "static-fallback":
+                if eia_fallback_respondent and not eia_respondent:
+                    result = {**result, "source": f"eia-nearest ({respondent})"}
+                return result
+        return _fallback
+
+    if grid_source == "electricitymaps":
+        if p.em:
+            return p.em.get_intensity(em_zone, watttime_region, fallback_gco2)
+        return _fallback
+
+    if grid_source == "watttime":
+        if p.wt:
+            return p.wt.get_intensity(em_zone, watttime_region, fallback_gco2)
+        return _fallback
+
+    # "static" — no network call
+    return _fallback
 
 
 def get_live_metrics_for_app(app_name: str) -> dict | None:
@@ -363,7 +417,9 @@ def _fetch_ado_details() -> dict | None:
 #  SCI CALCULATION
 # ══════════════════════════════════════════════════════════════════════════════
 
-def calculate_sci_for_app(app_name: str, duration_hours: float = 1.0, use_live_metrics: bool = False) -> dict:
+def calculate_sci_for_app(app_name: str, duration_hours: float = 1.0,
+                          use_live_metrics: bool = False,
+                          grid_source: str = "static") -> dict:
     """
     Calculate SCI for one app using its config + current metrics.
     When use_live_metrics=True, fetches real-time CPU/memory/network from
@@ -426,10 +482,12 @@ def calculate_sci_for_app(app_name: str, duration_hours: float = 1.0, use_live_m
                 fallback_gco2=region_info["fallback_intensity_gco2_kwh"],
                 watttime_region=region_info.get("watttime_region"),
                 eia_respondent=region_info.get("eia_respondent"),
+                eia_fallback_respondent=region_info.get("eia_fallback_respondent"),
+                grid_source=grid_source,
             )
-    
+
     intensity = grid["intensity_gco2_kwh"]
-    
+
     # ══════════════════════════════════════════════════════════════════════════
     #  SCI PIPELINE
     # ══════════════════════════════════════════════════════════════════════════
@@ -539,16 +597,16 @@ def generate_optimization_recommendations(app_name: str, current_sci: dict) -> l
       1. Move to different region (lower carbon intensity)
       2. Change server type (right-sizing)
       3. Time-shift batch workloads
+    Works for both stored apps and custom/on-prem apps — all needed values
+    are read from current_sci so _apps_cache is not required.
     """
     recommendations = []
-    
-    app_data = _apps_cache[app_name]
-    config = app_data["config"]
-    current_region = config["server_config"]["region"]
-    current_server = config["server_config"]["server_type"]
+
+    current_region = current_sci.get("region", "")
+    current_server = current_sci.get("server_type", "")
     current_carbon = current_sci["carbon_gco2e"]
-    current_cost = current_sci.get("cost_usd")
-    
+    current_cost   = current_sci.get("cost_usd")
+
     # ────────────────────────────────────────────────────────────────────────
     #  1. REGION RELOCATION
     # ────────────────────────────────────────────────────────────────────────
@@ -599,8 +657,8 @@ def generate_optimization_recommendations(app_name: str, current_sci: dict) -> l
     # ────────────────────────────────────────────────────────────────────────
     #  2. SERVER RIGHT-SIZING
     # ────────────────────────────────────────────────────────────────────────
-    current_cpu = config["average_usage"]["cpu_utilization_percent"]
-    
+    current_cpu = current_sci.get("cpu_utilization_percent", 100)
+
     # if CPU < 40%, recommend downsize
     if current_cpu < 40:
         # find smaller server from same provider
@@ -625,12 +683,25 @@ def generate_optimization_recommendations(app_name: str, current_sci: dict) -> l
             if carbon_reduction_pct < 10:
                 continue
             
+            # Use live pricing cache; fall back to static JSON value
+            cur_cost_per_hr = (
+                _pricing.get_price(current_server)
+                or _servers_cache[current_server].get("cost_per_hour_usd")
+            )
+            new_cost_per_hr = (
+                _pricing.get_price(server_name)
+                or server_obj.get("cost_per_hour_usd")
+            )
+
             cost_ratio = 1.0
-            if current_cost and server_obj.get("cost_per_hour_usd"):
-                cost_ratio = server_obj["cost_per_hour_usd"] / _servers_cache[current_server]["cost_per_hour_usd"]
-            
-            cost_reduction_pct = (1 - cost_ratio) * 100
-            
+            cost_reduction_pct = 0.0
+            savings_per_month = None
+            if cur_cost_per_hr and new_cost_per_hr:
+                cost_ratio = new_cost_per_hr / cur_cost_per_hr
+                cost_reduction_pct = (1 - cost_ratio) * 100
+                server_count_rs = current_sci.get("server_count", 1)
+                savings_per_month = (cur_cost_per_hr - new_cost_per_hr) * server_count_rs * 730
+
             recommendations.append({
                 "type": "server_rightsizing",
                 "priority": "medium",
@@ -639,7 +710,9 @@ def generate_optimization_recommendations(app_name: str, current_sci: dict) -> l
                 "recommended_server": server_name,
                 "carbon_reduction_gco2e": round(carbon_reduction, 2),
                 "carbon_reduction_percent": round(carbon_reduction_pct, 1),
-                "cost_reduction_percent": round(cost_reduction_pct, 1) if current_cost else None,
+                "cost_reduction_percent": round(cost_reduction_pct, 1) if (cur_cost_per_hr and new_cost_per_hr) else None,
+                "cost_savings_per_month_usd": round(savings_per_month, 2) if savings_per_month is not None else None,
+                "cost_savings_per_year_usd": round(savings_per_month * 12, 2) if savings_per_month is not None else None,
                 "cpu_utilization_current": current_cpu,
                 "notes": "Low CPU utilization indicates over-provisioning",
             })
@@ -689,82 +762,141 @@ def generate_optimization_recommendations(app_name: str, current_sci: dict) -> l
                 f"well below the threshold to justify this count. "
                 f"Scaling to {recommended_replicas} saves proportional embodied + operational carbon."
             ),
+            **({
+                "cost_savings_per_month_usd": round(current_cost / current_replicas * (current_replicas - recommended_replicas) * 730, 2),
+                "cost_savings_per_year_usd":  round(current_cost / current_replicas * (current_replicas - recommended_replicas) * 730 * 12, 2),
+            } if current_cost else {}),
         })
     
     # ────────────────────────────────────────────────────────────────────────
-    #  3. CLOUD MIGRATION — On-Premises → Azure South Central US
-    #  Models the carbon impact of lifting workloads from the on-prem TX
-    #  datacenter into Azure southcentralus (same ERCOT grid, better PUE).
+    #  3. CLOUD MIGRATION — On-Premises → All cloud providers
+    #  Uses geographically equivalent regions (same area as on-prem) so we
+    #  compare apples-to-apples: same location, right-sized CPU, all 4
+    #  providers shown. Sorted by best carbon + cost combination.
     # ────────────────────────────────────────────────────────────────────────
+
+    # Geographic equivalents: on-prem region → nearest cloud region per provider
+    _CLOUD_EQUIV: dict[str, dict[str, str]] = {
+        "on-premises-datacenter": {   # Texas / ERCOT
+            "AWS":          "us-east-1",
+            "Azure":        "southcentralus",
+            "GCP":          "us-central1",
+            "DigitalOcean": "do-nyc1",
+        }
+    }
     current_server_obj = _servers_cache.get(current_server, {})
     if current_server_obj.get("provider") == "On-Premises":
-        azure_server_key = "azure-d4s-v3"
-        azure_server = _servers_cache.get(azure_server_key)
-        azure_region_name = "southcentralus"
-        azure_region = next((r for r in _regions_cache if r["name"] == azure_region_name), None)
+        old_pue = current_server_obj["pue"]["value"]
+        total_energy = current_sci["total_energy_kwh"]
+        server_count = current_sci.get("server_count", 1)
+        it_energy_total = total_energy / old_pue  # strip on-prem PUE
+        dur_s = 3600
+        current_vcpus = current_server_obj["specifications"]["vcpus"]
+        # Effective vCPU need: account for actual CPU utilisation (min 30%)
+        current_cpu_pct = current_sci.get("cpu_utilization_percent", 100)
+        effective_vcpus = max(2, current_vcpus * max(current_cpu_pct / 100, 0.30))
 
-        if azure_server and azure_region:
-            old_pue = current_server_obj["pue"]["value"]          # e.g. 1.58
-            new_pue = azure_server["pue"]["value"]                 # 1.18
-            old_intensity = current_sci["grid_intensity_gco2_kwh"]
-            azure_intensity = azure_region["fallback_intensity_gco2_kwh"]
+        equiv_regions = _CLOUD_EQUIV.get(current_region, {})
+        region_map = {r["name"]: r for r in _regions_cache}
+        migration_options: list[dict] = []
 
-            # Strip PUE from total_energy to get raw IT energy, then re-apply Azure PUE.
-            # total_energy_kwh = it_energy * pue * server_count
-            total_energy = current_sci["total_energy_kwh"]
-            server_count = current_sci.get("server_count", 1)
-            it_energy_total = total_energy / old_pue          # remove on-prem PUE
-            new_total_energy = it_energy_total * new_pue       # apply Azure PUE
+        for target_provider in ["AWS", "Azure", "GCP", "DigitalOcean"]:
+            # Right-sized server: smallest that covers the effective vCPU need
+            provider_servers = [
+                (k, v) for k, v in _servers_cache.items()
+                if v.get("provider") == target_provider
+            ]
+            if not provider_servers:
+                continue
 
-            # New operational carbon (same grid zone, better PUE)
-            new_carbon_op_total = new_total_energy * azure_intensity
+            fitting = [
+                (k, v) for k, v in provider_servers
+                if v["specifications"]["vcpus"] >= effective_vcpus
+            ]
+            if fitting:
+                fitting.sort(key=lambda x: x[1]["specifications"]["vcpus"])
+                cloud_server_key, cloud_server = fitting[0]
+            else:
+                provider_servers.sort(key=lambda x: x[1]["specifications"]["vcpus"], reverse=True)
+                cloud_server_key, cloud_server = provider_servers[0]
 
-            # New embodied carbon over 1-hour slice (Azure VM amortised share)
-            dur_s = 3600
-            azure_lifespan_s = azure_server["lifespan"]["seconds"]
-            azure_emb = azure_server["embodied_carbon"]["allocated_share_gco2e"]
-            new_carbon_emb_total = (azure_emb * (dur_s / azure_lifespan_s)) * server_count
+            # Geographically equivalent region (same area as on-prem) — not globally best carbon
+            target_region_name = equiv_regions.get(target_provider)
+            cloud_region: dict = {}
+            if target_region_name and target_region_name in cloud_server.get("regions_available", []):
+                cloud_region = region_map.get(target_region_name, {})
+            if not cloud_region:
+                for rname in cloud_server.get("regions_available", []):
+                    if rname in region_map:
+                        cloud_region = region_map[rname]
+                        break
+            if not cloud_region:
+                continue
+
+            new_pue = cloud_server["pue"]["value"]
+            cloud_intensity = cloud_region["fallback_intensity_gco2_kwh"]
+            new_total_energy = it_energy_total * new_pue
+
+            new_carbon_op_total = new_total_energy * cloud_intensity
+            cloud_lifespan_s = cloud_server["lifespan"]["seconds"]
+            cloud_emb = cloud_server["embodied_carbon"]["allocated_share_gco2e"]
+            new_carbon_emb_total = (cloud_emb * (dur_s / cloud_lifespan_s)) * server_count
 
             new_carbon_total = new_carbon_op_total + new_carbon_emb_total
-            carbon_reduction = current_carbon - new_carbon_total
-            carbon_reduction_pct = (carbon_reduction / current_carbon) * 100 if current_carbon else 0
+            carbon_delta = current_carbon - new_carbon_total  # positive = improvement
+            carbon_delta_pct = (carbon_delta / current_carbon) * 100 if current_carbon else 0
+            carbon_improves = carbon_delta_pct > 0
 
             pue_saving_pct = round((1 - new_pue / old_pue) * 100, 1)
-            cost_per_hr = (azure_server.get("cost_per_hour_usd") or 0.192) * server_count
+            cost_per_hr = (
+                _pricing.get_price(cloud_server_key)
+                or cloud_server.get("cost_per_hour_usd", 0)
+            )
+            monthly_cost = round(cost_per_hr * server_count * 730, 2)
 
-            if carbon_reduction_pct >= 5:
-                recommendations.append({
-                    "type": "cloud_migration",
-                    "priority": "high" if carbon_reduction_pct > 15 else "medium",
-                    "title": "Migrate to Azure South Central US (San Antonio, TX)",
-                    "current_server": current_server,
-                    "current_region": current_region,
-                    "recommended_server": azure_server_key,
-                    "recommended_region": azure_region_name,
-                    "recommended_region_location": azure_region["location"],
-                    "carbon_reduction_gco2e": round(carbon_reduction, 2),
-                    "carbon_reduction_percent": round(carbon_reduction_pct, 1),
-                    "new_carbon_gco2e": round(new_carbon_total, 4),
-                    "pue_current": old_pue,
-                    "pue_azure": new_pue,
-                    "pue_saving_percent": pue_saving_pct,
-                    "grid_intensity_gco2_kwh": azure_intensity,
-                    "renewable_percent": azure_region["renewable_percent"],
-                    "estimated_cost_per_hour_usd": round(cost_per_hr, 4),
-                    "cost_model": "OpEx (pay-per-use) vs CapEx (owned hardware)",
-                    "notes": (
-                        f"Azure South Central US uses the same ERCOT grid as your on-prem TX datacenter "
-                        f"(~{azure_intensity} gCO₂/kWh), so no carbon penalty for staying in Texas. "
-                        f"The gain is purely from PUE: Azure {new_pue} vs on-prem {old_pue} "
-                        f"= {pue_saving_pct}% less energy overhead. "
-                        f"Embodied carbon shifts from full hardware ownership to a shared VM allocation."
-                    ),
-                })
+            migration_options.append({
+                "_sort": (-carbon_delta_pct, monthly_cost),
+                "type": "cloud_migration",
+                "cloud_provider": target_provider,
+                "title": f"Migrate to {target_provider} — {cloud_region['location']}",
+                "current_server": current_server,
+                "current_region": current_region,
+                "recommended_server": cloud_server_key,
+                "recommended_region": cloud_region["name"],
+                "recommended_region_location": cloud_region["location"],
+                "carbon_delta_gco2e": round(carbon_delta, 2),
+                "carbon_delta_percent": round(carbon_delta_pct, 1),
+                "carbon_improves": carbon_improves,
+                "new_carbon_gco2e": round(new_carbon_total, 4),
+                "pue_current": old_pue,
+                "pue_cloud": new_pue,
+                "pue_saving_percent": pue_saving_pct,
+                "grid_intensity_gco2_kwh": cloud_intensity,
+                "renewable_percent": cloud_region["renewable_percent"],
+                "monthly_cost_usd": monthly_cost,
+                "cost_per_hour_usd": round(cost_per_hr, 4),
+                "cost_model": "OpEx (pay-per-use) vs CapEx (owned hardware)",
+                "notes": (
+                    f"{cloud_region['name']} — {cloud_intensity} gCO₂/kWh, "
+                    f"{cloud_region['renewable_percent']}% renewable, PUE {new_pue}. "
+                    + (f"Carbon {'reduces' if carbon_improves else 'increases'} "
+                       f"{abs(round(carbon_delta_pct, 1))}% vs on-prem.")
+                ),
+            })
+
+        # Best carbon + lowest cost combination ranks first
+        migration_options.sort(key=lambda x: x["_sort"])
+        for idx, opt in enumerate(migration_options):
+            opt["recommended"] = (idx == 0)
+            opt["priority"] = "high" if (idx == 0 and opt["carbon_improves"]) else "medium"
+            del opt["_sort"]
+            recommendations.append(opt)
 
     # ────────────────────────────────────────────────────────────────────────
     #  4. TIME-SHIFTING (for batch workloads)
     # ────────────────────────────────────────────────────────────────────────
-    if "batch" in config.get("workload_pattern", {}).get("type", "").lower():
+    app_config = (_apps_cache.get(app_name) or {}).get("config", {})
+    if "batch" in app_config.get("workload_pattern", {}).get("type", "").lower():
         region_info = next((r for r in _regions_cache if r["name"] == current_region), None)
         if region_info and region_info.get("typical_best_hours"):
             recommendations.append({
@@ -777,8 +909,11 @@ def generate_optimization_recommendations(app_name: str, current_sci: dict) -> l
                 "notes": "Grid carbon intensity varies throughout the day",
             })
     
-    # ── sort by carbon reduction ──
-    recommendations.sort(key=lambda x: x.get("carbon_reduction_percent", 0), reverse=True)
+    # ── sort: best carbon reduction first; cloud_migration already pre-sorted ──
+    recommendations.sort(
+        key=lambda x: x.get("carbon_reduction_percent") or x.get("carbon_delta_percent", 0),
+        reverse=True,
+    )
     
     return recommendations
 
@@ -961,11 +1096,166 @@ def get_recommendations(app_name: str):
         return jsonify({"error": str(e)}), 500
 
 
+@app.route("/api/sci/custom", methods=["POST"])
+@limiter.limit("20 per minute")
+def custom_sci():
+    """
+    Calculate SCI for a user-submitted app config (not stored on disk).
+    Body fields:
+      app_name          str   — display name
+      server_type       str   — key from _servers_cache (e.g. "aws-m5-2xlarge")
+      region            str   — region name from _regions_cache
+      server_count      int   — number of instances (default 1)
+      cpu_utilization_percent    float
+      memory_utilization_percent float
+      network_egress_gbps        float  (default 0)
+      functional_unit_type       str    (default "request")
+      functional_unit_per_hour   float  (default 1000)
+    """
+    try:
+        body = request.get_json(force=True) or {}
+
+        # ── validate required fields ──────────────────────────────────────────
+        app_name     = str(body.get("app_name", "Custom App"))[:80]
+        server_type  = str(body.get("server_type", ""))
+        region_name  = str(body.get("region", ""))
+        inline_specs = body.get("inline_specs")  # dict for on-prem / unknown hardware
+
+        if not region_name:
+            return jsonify({"error": "region is required"}), 400
+
+        # Must have either a known server_type OR inline_specs
+        if not server_type and not inline_specs:
+            return jsonify({"error": "Provide server_type or inline_specs"}), 400
+        if server_type and server_type not in _servers_cache:
+            return jsonify({"error": f"Unknown server_type: {server_type}"}), 400
+
+        # ── clamp numeric inputs to sane ranges ───────────────────────────────
+        server_count = max(1, min(int(body.get("server_count", 1)), 10_000))
+        avg_cpu      = max(0.0, min(float(body.get("cpu_utilization_percent", 50)), 100.0))
+        avg_mem      = max(0.0, min(float(body.get("memory_utilization_percent", 50)), 100.0))
+        net_gbps     = max(0.0, min(float(body.get("network_egress_gbps", 0)), 1_000.0))
+        fu_type      = str(body.get("functional_unit_type", "request"))[:60]
+        fu_per_hour  = max(1.0, min(float(body.get("functional_unit_per_hour", 1000)), 1_000_000_000.0))
+        grid_source  = str(body.get("grid_source", GRID_PROVIDER))
+
+        # ── resolve server specs ──────────────────────────────────────────────
+        region_info = next((r for r in _regions_cache if r["name"] == region_name), None)
+        if not region_info:
+            return jsonify({"error": f"Unknown region: {region_name}"}), 400
+
+        if server_type:
+            server      = _servers_cache[server_type]
+            vcpus_alloc = server["specifications"]["vcpus"]
+            vcpus_total = server["specifications"]["vcpus_total"]
+            mem_gb      = server["specifications"]["memory_gb"]
+            tdp         = server["specifications"]["cpu_tdp_watts"]
+            pue         = server["pue"]["value"]
+            lifespan_s  = server["lifespan"]["seconds"]
+            provider    = server.get("provider", "")
+            instance_type_key = server.get("instance_type", "")
+        else:
+            # On-prem / custom hardware — user-supplied specs
+            vcpus_alloc = max(1, min(int(inline_specs.get("vcpus", 8)), 10_000))
+            vcpus_total = vcpus_alloc  # dedicated hardware, no sharing
+            mem_gb      = max(1.0, min(float(inline_specs.get("memory_gb", 32)), 100_000.0))
+            tdp         = max(1.0, min(float(inline_specs.get("cpu_tdp_watts", 200)), 10_000.0))
+            pue         = max(1.0, min(float(inline_specs.get("pue", 1.5)), 3.0))
+            lifespan_s  = 4 * 365 * 24 * 3600  # 4-year default
+            provider    = "On-Premises"
+            instance_type_key = ""
+            server_type = "custom-hardware"
+
+        grid = _fetch_grid(
+            em_zone                 = region_info.get("electricity_maps_zone"),
+            fallback_gco2           = region_info["fallback_intensity_gco2_kwh"],
+            watttime_region         = region_info.get("watttime_region"),
+            eia_respondent          = region_info.get("eia_respondent"),
+            eia_fallback_respondent = region_info.get("eia_fallback_respondent"),
+            grid_source             = grid_source,
+        )
+        intensity = grid["intensity_gco2_kwh"]
+
+        # ── SCI pipeline (same math as calculate_sci_for_app) ─────────────────
+        dur_h  = 1.0
+        dur_s  = 3600.0
+
+        # Embodied carbon: Boavizta (cloud) → inline_specs value → cached server value
+        if inline_specs:
+            # On-prem: use user-supplied value or a rough default (500kg per server)
+            user_emb   = inline_specs.get("embodied_carbon_gco2e")
+            emb_total  = float(user_emb) if user_emb else 500_000.0
+            emb_source = "user-input" if user_emb else "default-estimate"
+        else:
+            boavizta_emb = get_embodied_carbon_gco2e(
+                provider                = provider,
+                instance_type           = instance_type_key,
+                cpu_utilization_percent = avg_cpu,
+            )
+            emb_total  = boavizta_emb if boavizta_emb is not None \
+                         else server["embodied_carbon"]["allocated_share_gco2e"]
+            emb_source = "boavizta" if boavizta_emb is not None else "cached"
+
+        cpu_factor  = _lerp(avg_cpu, TEADS_X, TEADS_Y)
+        cpu_energy  = (cpu_factor * tdp * dur_s / 3_600_000.0) / max(vcpus_total / vcpus_alloc, 1)
+        mem_energy  = mem_gb * (avg_mem / 100.0) * MEM_COEFF_KWH_PER_GB_HR * dur_h
+        net_energy  = (net_gbps * dur_s * 3600) * NET_COEFF_KWH_PER_GB
+        it_energy   = cpu_energy + mem_energy + net_energy
+        total_energy= it_energy * pue
+
+        carbon_op   = total_energy * intensity
+        carbon_emb  = emb_total * (dur_s / max(lifespan_s, 1))
+        carbon      = carbon_op + carbon_emb
+
+        fu_count    = fu_per_hour * dur_h
+        sci         = carbon / max(fu_count, 1)
+
+        carbon_total     = carbon * server_count
+        carbon_op_total  = carbon_op * server_count
+        carbon_emb_total = carbon_emb * server_count
+        energy_total     = total_energy * server_count
+
+        cost_per_hr = server.get("cost_per_hour_usd")
+        cost_total  = round(cost_per_hr * server_count * dur_h, 2) if cost_per_hr else None
+
+        sci_result = {
+            "app_name":                    app_name,
+            "sci":                         round(sci, 8),
+            "functional_unit":             fu_type,
+            "functional_unit_count":       fu_count,
+            "functional_unit_source":      "user-input",
+            "carbon_gco2e":                round(carbon_total, 4),
+            "carbon_operational_gco2e":    round(carbon_op_total, 4),
+            "carbon_embodied_gco2e":       round(carbon_emb_total, 4),
+            "total_energy_kwh":            round(energy_total, 6),
+            "grid_intensity_gco2_kwh":     intensity,
+            "grid_source":                 grid["source"],
+            "region":                      region_name,
+            "server_type":                 server_type,
+            "server_count":                server_count,
+            "cost_usd":                    cost_total,
+            "metrics_source":              "user-input",
+            "replicas_source":             "user-input",
+            "cpu_utilization_percent":     avg_cpu,
+            "memory_utilization_percent":  avg_mem,
+            "is_custom":                   True,
+            "embodied_carbon_source":      emb_source,
+            "timestamp":                   datetime.now(timezone.utc).isoformat(),
+        }
+        recs = generate_optimization_recommendations(app_name, sci_result)
+        return jsonify({**sci_result, "recommendations": recs})
+
+    except Exception as e:
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+
 LANGUAGE_OPTIMIZER_URL = os.environ.get("LANGUAGE_OPTIMIZER_URL", "http://localhost:8000")
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 
 
 @app.route("/api/language-optimize", methods=["POST"])
+@limiter.limit("5 per minute")
 def language_optimize():
     """Proxy to the Language Optimizer service to analyze code for energy efficiency."""
     try:
@@ -1039,7 +1329,43 @@ def get_ado_details():
         return jsonify({"ok": False, "reason": "exception", "message": str(e)})
 
 
+@app.route("/api/grid-providers")
+def grid_providers():
+    """
+    Return which grid intensity providers are available.
+    Each live provider is health-checked (cached 5 min) — only those that
+    respond successfully are returned. Static is always included.
+    """
+    p = _get_providers()
+    candidates = [
+        ("eia",              "EIA (US live)",             p.eia),
+        ("electricitymaps",  "Electricity Maps (live)",   p.em),
+        ("watttime",         "WattTime (live)",           p.wt),
+    ]
+    result = [{"id": "static", "label": "Static (built-in)"}]
+
+    def _check(item):
+        pid, label, provider = item
+        try:
+            if provider and provider.health_check():
+                return {"id": pid, "label": label}
+        except Exception as exc:
+            print(f"[grid-providers] health_check failed for {pid}: {exc}", flush=True)
+        return None
+
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        try:
+            for outcome in ex.map(_check, candidates, timeout=10):
+                if outcome:
+                    result.append(outcome)
+        except Exception as exc:
+            print(f"[grid-providers] map error: {exc}", flush=True)
+
+    return jsonify({"providers": result})
+
+
 @app.route("/api/compare")
+@limiter.limit("10 per minute")
 def compare_all():
     """
     Full comparison endpoint:
@@ -1048,12 +1374,13 @@ def compare_all():
       - Regional carbon intensity comparison
     Accepts ?live=true to use Prometheus live metrics.
     """
-    use_live = request.args.get("live", "false").lower() == "true"
+    use_live    = request.args.get("live", "false").lower() == "true"
+    grid_source = request.args.get("grid", GRID_PROVIDER)
     try:
         app_names = list(_apps_cache.keys())
 
         def _calc_one(name):
-            sci = calculate_sci_for_app(name, use_live_metrics=use_live)
+            sci = calculate_sci_for_app(name, use_live_metrics=use_live, grid_source=grid_source)
             recs = generate_optimization_recommendations(name, sci)
             return {"app": sci, "recommendations": recs}
 
@@ -1065,7 +1392,8 @@ def compare_all():
                     results.append(fut.result())
                 except Exception as exc:
                     print(f"[compare] {futures[fut]} failed: {exc}", flush=True)
-        
+        results.sort(key=lambda x: (x["app"]["carbon_gco2e"], x["app"].get("functional_unit", "")))
+
         # regional carbon intensity snapshot
         region_intensities = []
         for region in _regions_cache:
@@ -1074,10 +1402,13 @@ def compare_all():
                     fallback_gco2=region["fallback_intensity_gco2_kwh"],
                     watttime_region=region.get("watttime_region"),
                     eia_respondent=region.get("eia_respondent"),
+                    eia_fallback_respondent=region.get("eia_fallback_respondent"),
+                    grid_source=grid_source,
                 )
             region_intensities.append({
                 "name": region["name"],
                 "location": region["location"],
+                "provider": region.get("provider", ""),
                 "intensity_gco2_kwh": grid["intensity_gco2_kwh"],
                 "source": grid["source"],
                 "renewable_percent": region["renewable_percent"],
@@ -1118,6 +1449,38 @@ else:
     print(f"   Looking for: {DATA_DIR}")
     print(f"   Make sure Docker volume is mounted correctly")
 
+@app.route("/api/pricing")
+def pricing_status():
+    """Debug: show current price cache (sources and values)."""
+    return jsonify(_pricing.cache_summary())
+
+
+@app.route("/api/admin/reload-prices", methods=["POST"])
+@limiter.limit("5 per minute")
+def admin_reload_prices():
+    """Force-refresh the price cache. Requires JWT with sub == ADMIN_UUID."""
+    if not JWT_SECRET or not ADMIN_UUID:
+        return jsonify({"error": "Admin endpoint not configured (set JWT_SECRET and ADMIN_UUID)"}), 503
+
+    auth = request.headers.get("Authorization", "")
+    if not auth.startswith("Bearer "):
+        return jsonify({"error": "Missing Bearer token"}), 401
+    token = auth[7:]
+
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+        if payload.get("sub") != ADMIN_UUID:
+            return jsonify({"error": "Invalid subject in token"}), 401
+    except jwt.PyJWTError as exc:
+        return jsonify({"error": f"Token error: {exc}"}), 401
+
+    try:
+        summary = _pricing.refresh(do_token=DO_API_TOKEN, gcp_key=GCP_BILLING_API_KEY)
+        return jsonify({"status": "ok", "summary": summary})
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+
+
 print("\nLoading data files...")
 load_all_data()
 print("="*60 + "\n")
@@ -1143,6 +1506,18 @@ def _prewarm_live_caches():
         _prewarm_done = True
 
 _threading.Thread(target=_prewarm_live_caches, daemon=True).start()
+
+
+def _prewarm_pricing():
+    try:
+        print("[startup] pre-warming pricing cache...", flush=True)
+        _pricing.refresh(do_token=DO_API_TOKEN, gcp_key=GCP_BILLING_API_KEY)
+        print("[startup] pricing cache pre-warm complete", flush=True)
+    except Exception as _exc:
+        print(f"[startup] pricing cache pre-warm error: {_exc}", flush=True)
+
+_threading.Thread(target=_prewarm_pricing, daemon=True).start()
+
 
 if __name__ == "__main__":
     print(f"Starting Flask development server on http://0.0.0.0:5000")

@@ -62,6 +62,10 @@ class GridIntensityProvider(ABC):
         fallback_gco2: float,
     ) -> GridIntensityResult: ...
 
+    def health_check(self) -> bool:
+        """Verify credentials and connectivity. Override in live providers."""
+        return True
+
     @property
     def name(self) -> str:
         return self.__class__.__name__

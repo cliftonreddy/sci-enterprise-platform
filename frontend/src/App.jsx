@@ -117,6 +117,27 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .btn-primary:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 4px 12px ${T.blue}40}
 .btn-secondary{background:${T.surf2};color:${T.text};border:1px solid ${T.border}}
 .btn-secondary:hover:not(:disabled){background:${T.surf}}
+
+.header{padding:14px 24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.header-brand{display:flex;align-items:center;gap:12px;min-width:0}
+.header-controls{display:flex;gap:8px;align-items:center;flex-shrink:0;flex-wrap:wrap}
+.main-content{padding:20px;max-width:1600px;margin:0 auto}
+.detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(350px,1fr));gap:20px;margin-bottom:20px}
+.metrics-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.ado-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px}
+
+@media(max-width:768px){
+  .header{padding:10px 12px}
+  .header-badge-hide{display:none}
+  .main-content{padding:12px}
+  .detail-grid{grid-template-columns:1fr}
+  .ado-summary{grid-template-columns:1fr 1fr}
+}
+@media(max-width:480px){
+  .header-controls button{padding:6px 10px;font-size:12px}
+  .metrics-grid{grid-template-columns:1fr}
+  .ado-summary{grid-template-columns:1fr 1fr}
+}
 `;
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -221,11 +242,118 @@ const ADO_MOCK = {
 // ══════════════════════════════════════════════════════════════════════════════
 // MAIN APP
 // ══════════════════════════════════════════════════════════════════════════════
+// FILTER DROPDOWN
+// ══════════════════════════════════════════════════════════════════════════════
+
+function FilterDropdown({ apps, visibleApps, setVisibleApps }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+
+  useEffect(() => {
+    const handler = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, []);
+
+  const total = apps.length;
+  const checkedCount = visibleApps === null ? total : visibleApps.size;
+  const allChecked = visibleApps === null;
+
+  const toggle = (name) => {
+    setVisibleApps(prev => {
+      const all = new Set(apps.map(a => a.app.app_name));
+      const current = prev ?? all;
+      const next = new Set(current);
+      next.has(name) ? next.delete(name) : next.add(name);
+      return next.size === all.size ? null : next;
+    });
+  };
+
+  return (
+    <div ref={ref} style={{ position:'relative', display:'inline-block' }}>
+      <button
+        className="btn-secondary"
+        onClick={() => setOpen(v => !v)}
+        style={{ display:'flex', alignItems:'center', gap:8, fontSize:13 }}
+      >
+        <span>📋 Apps</span>
+        <span style={{
+          background: checkedCount < total ? T.amber : T.blue,
+          color:'#fff', borderRadius:10, padding:'1px 7px', fontSize:11, fontWeight:700,
+        }}>
+          {checkedCount}/{total}
+        </span>
+        <span style={{ fontSize:10, color:T.dim }}>{open ? '▲' : '▼'}</span>
+      </button>
+
+      {open && (
+        <div style={{
+          position:'absolute', top:'calc(100% + 6px)', left:0, zIndex:100,
+          background:T.surf, border:`1px solid ${T.border}`, borderRadius:8,
+          minWidth:220, maxHeight:320, overflowY:'auto',
+          boxShadow:`0 8px 24px #00000050`,
+        }}>
+          {/* Select All / Deselect All */}
+          <div style={{ padding:'8px 12px', borderBottom:`1px solid ${T.border}`, display:'flex', justifyContent:'space-between', alignItems:'center' }}>
+            <span style={{ fontSize:11, color:T.dim, fontWeight:600, textTransform:'uppercase', letterSpacing:.5 }}>Filter Apps</span>
+            <button
+              className="btn-secondary"
+              style={{ fontSize:11, padding:'3px 10px' }}
+              onClick={() => setVisibleApps(allChecked ? new Set() : null)}
+            >
+              {allChecked ? 'Deselect All' : 'Select All'}
+            </button>
+          </div>
+          {/* App checkboxes */}
+          {apps.map(item => {
+            const name = item.app.app_name;
+            const checked = visibleApps === null || visibleApps.has(name);
+            return (
+              <label key={name} style={{
+                display:'flex', alignItems:'center', gap:10, padding:'9px 14px',
+                cursor:'pointer', fontSize:13,
+                color: checked ? T.text : T.dim,
+                borderBottom:`1px solid ${T.border}22`,
+                transition:'background .15s',
+              }}
+                onMouseEnter={e => e.currentTarget.style.background = T.surf2}
+                onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+              >
+                <input
+                  type="checkbox" checked={checked}
+                  onChange={() => toggle(name)}
+                  style={{ accentColor:T.blue, cursor:'pointer', width:14, height:14 }}
+                />
+                {name}
+              </label>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
 
 export default function App() {
   const [loading, setLoading] = useState(true);
   const [apps, setApps] = useState([]);
   const [regions, setRegions] = useState([]);
+  const [visibleApps, setVisibleApps] = useState(null); // null = all checked (default)
+  const [serverList, setServerList] = useState([]);
+  const [customApps, setCustomApps] = useState([]); // user-submitted apps
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [panelDirty, setPanelDirty] = useState(false); // unsaved form data
+  const [form, setForm] = useState({
+    app_name: '', provider: '', server_type: '', region: '',
+    server_count: 1, cpu_utilization_percent: 50,
+    memory_utilization_percent: 50, network_egress_gbps: 0,
+    functional_unit_type: 'request', functional_unit_per_hour: 1000,
+    vcpus: 8, memory_gb: 32, cpu_tdp_watts: 200, pue: 1.5,
+  });
+  const [formLoading, setFormLoading] = useState(false);
+  const [formError, setFormError]     = useState(null);
   const [selectedApp, setSelectedApp] = useState(null);
   const [recommendations, setRecommendations] = useState([]);
   const [adoDetails, setAdoDetails] = useState(null);
@@ -233,6 +361,8 @@ export default function App() {
   const [adoLoading, setAdoLoading] = useState(false);
   const [error, setError] = useState(null);
   const [liveMode, setLiveMode] = useState(false);
+  const [gridProvider, setGridProvider]           = useState('static');
+  const [availableGridProviders, setAvailableGridProviders] = useState([{ id: 'static', label: 'Static (built-in)' }]);
   // incremented to invalidate in-flight ADO fetches when mode changes or a different app is selected
   const adoFetchId = useRef(0);
 
@@ -241,9 +371,10 @@ export default function App() {
   const [langOptResult, setLangOptResult]   = useState(null);
   const [langOptError, setLangOptError]     = useState(null);
   const langOptInputRef = useRef(null);
+  const importCSVRef    = useRef(null);
 
   useEffect(() => {
-    fetchData(liveMode);
+    fetchData(liveMode, gridProvider);
     // If AzureDevOps is already selected, refresh the detail panel to match the new mode
     if (selectedApp?.app_name === 'AzureDevOps') {
       setAdoDetails(null);
@@ -257,13 +388,16 @@ export default function App() {
         doAdoFetch();
       }
     }
-  }, [liveMode]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [liveMode, gridProvider]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const fetchData = async (live = liveMode) => {
+  const fetchData = async (live = liveMode, grid = gridProvider) => {
     setLoading(true);
     setError(null);
     try {
-      const url = live ? '/api/compare?live=true' : '/api/compare';
+      const params = new URLSearchParams();
+      if (live) params.set('live', 'true');
+      if (grid && grid !== 'static') params.set('grid', grid);
+      const url = params.toString() ? `/api/compare?${params}` : '/api/compare';
       console.log('Fetching data from', url);
       const r = await fetch(url);
       console.log('Response status:', r.status);
@@ -323,6 +457,197 @@ export default function App() {
         });
     };
     fetchOnce();
+  };
+
+  // Fetch server list once on mount
+  useEffect(() => {
+    fetch('/api/servers')
+      .then(r => r.json())
+      .then(d => setServerList(d.servers || []))
+      .catch(() => {});
+  }, []);
+
+  // Fetch available grid providers once on mount
+  useEffect(() => {
+    fetch('/api/grid-providers')
+      .then(r => r.json())
+      .then(d => {
+        if (d.providers && d.providers.length > 0) {
+          setAvailableGridProviders(d.providers);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const setField = (key, value) => {
+    setForm(prev => ({ ...prev, [key]: value }));
+    setPanelDirty(true);
+  };
+
+  const closePanel = () => {
+    if (panelDirty && !window.confirm(
+      'You have unsaved changes. If you close without submitting or downloading your config, your data will be lost. Close anyway?'
+    )) return;
+    setPanelOpen(false);
+    setPanelDirty(false);
+  };
+
+  const submitCustomApp = async () => {
+    setFormLoading(true);
+    setFormError(null);
+    try {
+      const isOnPrem = form.provider === 'On-Premises';
+      const body = {
+        app_name:                   form.app_name,
+        region:                     form.region,
+        server_count:               Number(form.server_count),
+        cpu_utilization_percent:    Number(form.cpu_utilization_percent),
+        memory_utilization_percent: Number(form.memory_utilization_percent),
+        network_egress_gbps:        Number(form.network_egress_gbps),
+        functional_unit_type:       form.functional_unit_type,
+        functional_unit_per_hour:   Number(form.functional_unit_per_hour),
+      };
+      if (isOnPrem) {
+        body.inline_specs = {
+          vcpus:          Number(form.vcpus),
+          memory_gb:      Number(form.memory_gb),
+          cpu_tdp_watts:  Number(form.cpu_tdp_watts),
+          pue:            Number(form.pue),
+        };
+      } else {
+        body.server_type = form.server_type;
+      }
+      const resp = await fetch('/api/sci/custom', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || 'Submission failed');
+
+      // Inject into the apps list as a fake compare-shaped object
+      const { recommendations: recs, ...appData } = data;
+      const appEntry = { app: appData, recommendations: recs || [] };
+      setCustomApps(prev => {
+        const without = prev.filter(a => a.app.app_name !== data.app_name);
+        return [...without, appEntry];
+      });
+      setPanelOpen(false);
+      setPanelDirty(false);
+    } catch (e) {
+      setFormError(e.message);
+    } finally {
+      setFormLoading(false);
+    }
+  };
+
+  const exportCSV = () => {
+    const isOnPrem = form.provider === 'On-Premises';
+    const rows = [['field', 'value']];
+    rows.push(['app_name', form.app_name]);
+    rows.push(['provider', form.provider]);
+    if (!isOnPrem) rows.push(['server_type', form.server_type]);
+    rows.push(['region', form.region]);
+    rows.push(['server_count', form.server_count]);
+    if (isOnPrem) {
+      rows.push(['vcpus', form.vcpus]);
+      rows.push(['memory_gb', form.memory_gb]);
+      rows.push(['cpu_tdp_watts', form.cpu_tdp_watts]);
+      rows.push(['pue', form.pue]);
+    }
+    rows.push(['cpu_utilization_percent', form.cpu_utilization_percent]);
+    rows.push(['memory_utilization_percent', form.memory_utilization_percent]);
+    rows.push(['network_egress_gbps', form.network_egress_gbps]);
+    rows.push(['functional_unit_type', form.functional_unit_type]);
+    rows.push(['functional_unit_per_hour', form.functional_unit_per_hour]);
+    const csv = rows.map(r => r.join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `fairscore-${(form.app_name || 'app').replace(/\s+/g, '-').toLowerCase()}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const downloadSampleCSV = (onPrem = false) => {
+    const rows = onPrem ? [
+      'field,value',
+      'app_name,My On-Prem Server',
+      'provider,On-Premises',
+      'region,on-premises-datacenter',
+      'server_count,1',
+      'vcpus,16',
+      'memory_gb,64',
+      'cpu_tdp_watts,250',
+      'pue,1.6',
+      'cpu_utilization_percent,55',
+      'memory_utilization_percent,60',
+      'network_egress_gbps,0.1',
+      'functional_unit_type,request',
+      'functional_unit_per_hour,2000',
+    ] : [
+      'field,value',
+      'app_name,My Cloud Workload',
+      'provider,AWS',
+      'server_type,aws-m5-2xlarge',
+      'region,us-east-1',
+      'server_count,2',
+      'cpu_utilization_percent,65',
+      'memory_utilization_percent,50',
+      'network_egress_gbps,0.5',
+      'functional_unit_type,request',
+      'functional_unit_per_hour,5000',
+    ];
+    const blob = new Blob([rows.join('\n')], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = onPrem ? 'fairscore-sample-onprem.csv' : 'fairscore-sample-cloud.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportCSV = (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const lines = ev.target.result.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+      const data = {};
+      for (const line of lines.slice(1)) { // skip header row
+        const comma = line.indexOf(',');
+        if (comma < 0) continue;
+        const key = line.slice(0, comma).trim();
+        const val = line.slice(comma + 1).trim();
+        if (key) data[key] = val;
+      }
+      setForm(prev => ({
+        ...prev,
+        app_name:                   data.app_name                   ?? prev.app_name,
+        provider:                   data.provider                   ?? prev.provider,
+        server_type:                data.server_type                ?? '',
+        region:                     data.region                     ?? prev.region,
+        server_count:               Number(data.server_count)       || prev.server_count,
+        cpu_utilization_percent:    Number(data.cpu_utilization_percent)    || prev.cpu_utilization_percent,
+        memory_utilization_percent: Number(data.memory_utilization_percent) || prev.memory_utilization_percent,
+        network_egress_gbps:        data.network_egress_gbps !== undefined ? Number(data.network_egress_gbps) : prev.network_egress_gbps,
+        functional_unit_type:       data.functional_unit_type       ?? prev.functional_unit_type,
+        functional_unit_per_hour:   Number(data.functional_unit_per_hour)   || prev.functional_unit_per_hour,
+        vcpus:                      Number(data.vcpus)               || prev.vcpus,
+        memory_gb:                  Number(data.memory_gb)           || prev.memory_gb,
+        cpu_tdp_watts:              Number(data.cpu_tdp_watts)       || prev.cpu_tdp_watts,
+        pue:                        Number(data.pue)                 || prev.pue,
+      }));
+      setPanelDirty(true);
+      if (importCSVRef.current) importCSVRef.current.value = '';
+    };
+    reader.readAsText(file);
+  };
+
+  const removeCustomApp = (appName) => {
+    setCustomApps(prev => prev.filter(a => a.app.app_name !== appName));
+    if (selectedApp?.app_name === appName) setSelectedApp(null);
   };
 
   const selectApp = (app) => {
@@ -446,94 +771,140 @@ export default function App() {
       <style>{CSS}</style>
 
       {/* HEADER */}
-      <div style={{ background:T.surf, borderBottom:`1px solid ${T.border}`, padding:'14px 24px', display:'flex', alignItems:'center', justifyContent:'space-between', position:'sticky', top:0, zIndex:10 }}>
-        <div style={{ display:'flex', alignItems:'center', gap:12 }}>
+      <div className="header" style={{ background:T.surf, borderBottom:`1px solid ${T.border}`, position:'sticky', top:0, zIndex:10 }}>
+        <div className="header-brand">
           <span style={{ fontSize:20 }}>🌍</span>
           <div>
             <span style={{ fontWeight:700, fontSize:20 }}>Fair<span style={{ color:T.green }}>Score</span></span>
             <span style={{ fontSize:11, color:T.dim, marginLeft:8, textTransform:'uppercase', letterSpacing:'0.04em' }}>Enterprise SCI Platform</span>
           </div>
-          <Badge color={T.purple}>Multi-App Comparison</Badge>
+          <span className="header-badge-hide"><Badge color={T.purple}>Multi-App Comparison</Badge></span>
         </div>
-        <div style={{ display:'flex', gap:8, alignItems:'center' }}>
+        <div className="header-controls">
           <button
             className={liveMode ? 'btn-primary' : 'btn-secondary'}
             onClick={() => setLiveMode(v => !v)}
-            title={liveMode ? 'Using live Prometheus metrics' : 'Using static config data'}
+            title={liveMode ? 'Using live Prometheus metrics' : 'Using static config values'}
           >
-            {liveMode ? '⚡ Live Data ON' : '⚡ Live Data OFF'}
+            {liveMode ? '⚡ Live Metrics ON' : '⚡ Live Metrics OFF'}
           </button>
-          <button className="btn-secondary" onClick={() => fetchData(liveMode)}>
+          {availableGridProviders.length > 1 && (
+            <select
+              value={gridProvider}
+              onChange={e => setGridProvider(e.target.value)}
+              title="Grid carbon intensity data source"
+              style={{
+                background: '#1e2535',
+                border: `1px solid ${T.border}`,
+                borderRadius: 6,
+                color: '#e2e8f0',
+                fontSize: 13,
+                padding: '5px 8px',
+                cursor: 'pointer',
+              }}
+            >
+              {availableGridProviders.map(p => (
+                <option key={p.id} value={p.id} style={{ background: '#1e2535', color: '#e2e8f0' }}>{p.label}</option>
+              ))}
+            </select>
+          )}
+          <button className="btn-primary" onClick={() => { setPanelOpen(true); setPanelDirty(false); }}>
+            + Add Your App
+          </button>
+          <button className="btn-secondary" onClick={() => fetchData(liveMode, gridProvider)}>
             ↻ Refresh
           </button>
         </div>
       </div>
 
-      <div style={{ padding:20, maxWidth:1600, margin:'0 auto' }}>
+      <div className="main-content">
 
-        {/* APP COMPARISON GRID */}
-        <Card title="Application SCI Comparison" badge={liveMode ? 'prometheus-live' : 'static'} style={{ marginBottom:20 }}>
-          <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(280px, 1fr))', gap:12 }}>
-            {apps.map((item, i) => {
-              const app = item.app;
-              const color = getSCIColor(app.sci);
-              return (
-                <div key={i}
-                  onClick={() => selectApp(item)}
-                  style={{ background:T.surf2, border:`2px solid ${selectedApp?.app_name===app.app_name ? T.blue : T.border}`, borderRadius:8, padding:16, cursor:'pointer', transition:'all .2s' }}
-                  onMouseEnter={e => e.currentTarget.style.borderColor = T.blue}
-                  onMouseLeave={e => { if(selectedApp?.app_name !== app.app_name) e.currentTarget.style.borderColor = T.border }}
-                >
-                  <div style={{ display:'flex', justifyContent:'space-between', alignItems:'start', marginBottom:12 }}>
-                    <div style={{ fontWeight:600, fontSize:16 }}>{app.app_name}</div>
-                    <div style={{ display:'flex', flexDirection:'column', alignItems:'flex-end', gap:4 }}>
-                      <Badge color={color}>{i+1}</Badge>
-                      <Badge color={
-                        app.metrics_source === 'prometheus-live' || app.functional_unit_source === 'azure-devops-live'
-                        || (liveMode && app.app_name === 'AzureDevOps')
-                          ? T.green : T.dim
-                      }>
-                        {app.metrics_source === 'prometheus-live' || app.functional_unit_source === 'azure-devops-live'
-                        || (liveMode && app.app_name === 'AzureDevOps')
-                          ? '⚡ live' : '📄 static'}
-                      </Badge>
-                    </div>
-                  </div>
-                  
-                  <div style={{ fontSize:32, fontWeight:700, color, marginBottom:8 }}>
-                    {fmtSCI(app.sci)}
-                  </div>
-                  <div style={{ fontSize:11, color:T.dim, marginBottom:12 }}>gCO₂eq / {app.functional_unit}</div>
-                  
-                  <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8, fontSize:12 }}>
-                    <div><span style={{ color:T.dim }}>Carbon:</span> <strong>{fmtLarge(app.carbon_gco2e)}</strong> g</div>
-                    <div><span style={{ color:T.dim }}>Energy:</span> <strong>{fmt(app.total_energy_kwh,3)}</strong> kWh</div>
-                    <div><span style={{ color:T.dim }}>Servers:</span> <strong>{app.server_count}</strong>×{app.server_type.split('-').pop()}</div>
-                    <div><span style={{ color:T.dim }}>Region:</span> <strong>{app.region}</strong></div>
-                    <div><span style={{ color:T.dim }}>CPU:</span> <strong>{fmt(app.cpu_utilization_percent, 1)}</strong>%</div>
-                    <div><span style={{ color:T.dim }}>Mem:</span> <strong>{fmt(app.memory_utilization_percent, 1)}</strong>%</div>
-                  </div>
-                  
-                  {carbonEquivalent(app.carbon_gco2e) && (
-                    <div style={{ marginTop:10, fontSize:11, color:T.dim, fontStyle:'italic' }}>
-                      🌍 {carbonEquivalent(app.carbon_gco2e)}
-                    </div>
-                  )}
-                  {item.recommendations?.length > 0 && (
-                    <div style={{ marginTop:8, padding:'6px 10px', background:T.amber+'18', border:`1px solid ${T.amber}40`, borderRadius:4, fontSize:11, color:T.amber, display:'flex', alignItems:'center', gap:6 }}>
-                      💡 {item.recommendations.length} optimization{item.recommendations.length>1?'s':''} available
-                    </div>
-                  )}
+        {/* APP FILTER DROPDOWN */}
+        {(() => {
+          const allApps = [...apps, ...customApps];
+          const visible = allApps.filter(item => visibleApps === null || visibleApps.has(item.app.app_name));
+          return (
+            <>
+              <div style={{ marginBottom:12, display:'flex', alignItems:'center', gap:10, flexWrap:'wrap' }}>
+                <FilterDropdown apps={allApps} visibleApps={visibleApps} setVisibleApps={setVisibleApps} />
+                {customApps.length > 0 && (
+                  <span style={{ fontSize:12, color:T.green }}>
+                    {customApps.length} custom app{customApps.length > 1 ? 's' : ''} added
+                  </span>
+                )}
+                {visibleApps !== null && visibleApps.size === 0 && (
+                  <span style={{ fontSize:12, color:T.amber }}>No apps selected — select at least one to compare.</span>
+                )}
+              </div>
+
+              {/* APP COMPARISON GRID */}
+              <Card title="Application SCI Comparison" badge={liveMode ? 'live metrics' : 'static metrics'} style={{ marginBottom:20 }}>
+                <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(280px, 1fr))', gap:12 }}>
+                  {visible.map((item, i) => {
+                    const app = item.app;
+                    const color = getSCIColor(app.sci);
+                    return (
+                      <div key={app.app_name}
+                        onClick={() => selectApp(item)}
+                        style={{ background:T.surf2, border:`2px solid ${selectedApp?.app_name===app.app_name ? T.blue : T.border}`, borderRadius:8, padding:16, cursor:'pointer', transition:'all .2s', position:'relative' }}
+                        onMouseEnter={e => e.currentTarget.style.borderColor = T.blue}
+                        onMouseLeave={e => { if(selectedApp?.app_name !== app.app_name) e.currentTarget.style.borderColor = T.border }}
+                      >
+                        {/* Remove button for custom apps */}
+                        {app.is_custom && (
+                          <button
+                            onClick={e => { e.stopPropagation(); removeCustomApp(app.app_name); }}
+                            style={{ position:'absolute', top:8, right:8, background:T.red+'33', border:'none', borderRadius:4, color:T.red, fontSize:12, padding:'2px 6px', cursor:'pointer', lineHeight:1 }}
+                            title="Remove custom app"
+                          >✕</button>
+                        )}
+                        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'start', marginBottom:12 }}>
+                          <div style={{ fontWeight:600, fontSize:16, paddingRight: app.is_custom ? 24 : 0 }}>{app.app_name}</div>
+                          <div style={{ display:'flex', flexDirection:'column', alignItems:'flex-end', gap:4 }}>
+                            <Badge color={color}>{i+1}</Badge>
+                            <Badge color={app.is_custom ? T.purple : (
+                              ['prometheus-live','digitalocean-live','azure-devops-live','cloudflare-live','google-analytics-live'].some(s => [app.metrics_source, app.functional_unit_source].includes(s)) ? T.green : T.dim
+                            )}>
+                              {app.is_custom ? '✏️ custom' : (
+                                ['prometheus-live','digitalocean-live','azure-devops-live','cloudflare-live','google-analytics-live'].some(s => [app.metrics_source, app.functional_unit_source].includes(s)) ? '⚡ live metrics' : '📄 static metrics'
+                              )}
+                            </Badge>
+                            {app.grid_source && app.grid_source !== 'static-fallback' && (
+                              <Badge color={T.blue}>{app.grid_source.startsWith('eia') ? '⚡ eia grid' : `⚡ ${app.grid_source}`}</Badge>
+                            )}
+                          </div>
+                        </div>
+                        <div style={{ fontSize:32, fontWeight:700, color, marginBottom:8 }}>{fmtSCI(app.sci)}</div>
+                        <div style={{ fontSize:11, color:T.dim, marginBottom:12 }}>gCO₂eq / {app.functional_unit}</div>
+                        <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8, fontSize:12 }}>
+                          <div><span style={{ color:T.dim }}>Carbon:</span> <strong>{fmtLarge(app.carbon_gco2e)}</strong> g</div>
+                          <div><span style={{ color:T.dim }}>Energy:</span> <strong>{fmt(app.total_energy_kwh,3)}</strong> kWh</div>
+                          <div><span style={{ color:T.dim }}>Servers:</span> <strong>{app.server_count}</strong>×{app.server_type.split('-').pop()}</div>
+                          <div><span style={{ color:T.dim }}>Region:</span> <strong>{app.region}</strong></div>
+                          <div><span style={{ color:T.dim }}>CPU:</span> <strong>{fmt(app.cpu_utilization_percent, 1)}</strong>%</div>
+                          <div><span style={{ color:T.dim }}>Mem:</span> <strong>{fmt(app.memory_utilization_percent, 1)}</strong>%</div>
+                        </div>
+                        {carbonEquivalent(app.carbon_gco2e) && (
+                          <div style={{ marginTop:10, fontSize:11, color:T.dim, fontStyle:'italic' }}>🌍 {carbonEquivalent(app.carbon_gco2e)}</div>
+                        )}
+                        {item.recommendations?.length > 0 && (
+                          <div style={{ marginTop:8, padding:'6px 10px', background:T.amber+'18', border:`1px solid ${T.amber}40`, borderRadius:4, fontSize:11, color:T.amber, display:'flex', alignItems:'center', gap:6 }}>
+                            💡 {item.recommendations.length} optimization{item.recommendations.length>1?'s':''} available
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
-          </div>
-        </Card>
+              </Card>
+            </>
+          );
+        })()}
 
         {/* SELECTED APP DETAIL */}
         {selectedApp && (
           <>
-            <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(350px, 1fr))', gap:20, marginBottom:20 }}>
+            <div className="detail-grid">
               
               {/* CARBON BREAKDOWN */}
               <Card title={`${selectedApp.app_name} - Carbon Breakdown`}>
@@ -564,7 +935,7 @@ export default function App() {
 
               {/* KEY METRICS */}
               <Card title="Key Metrics">
-                <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:16 }}>
+                <div className="metrics-grid">
                   <Metric label="Total Energy" value={fmt(selectedApp.total_energy_kwh,3)} unit="kWh" color={T.amber}/>
                   <Metric label="Grid Intensity" value={selectedApp.grid_intensity_gco2_kwh} unit="gCO₂/kWh" color={T.blue}/>
                   <Metric label="Server Count" value={selectedApp.server_count} unit="instances" color={T.text}/>
@@ -604,7 +975,7 @@ export default function App() {
                 {adoDetails && (
                   <>
                     {/* 28-day summary strip */}
-                    <div style={{ display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:12, marginBottom:20 }}>
+                    <div className="ado-summary">
                       {[
                         { label:'Builds (28d)',    value: adoDetails.summary_28d?.total_builds ?? '—',    unit:'', color:T.blue },
                         { label:'Agents Online',   value: (adoDetails.agents||[]).filter(a=>a.status==='online').length, unit:`of ${(adoDetails.agents||[]).length}`, color:T.green },
@@ -789,41 +1160,105 @@ export default function App() {
             {/* OPTIMIZATION RECOMMENDATIONS */}
             {recommendations.length > 0 && (
               <Card title="Optimization Recommendations" badge={`${recommendations.length} found`} style={{ marginBottom:20 }}>
+                {/* Summary callout */}
+                {(() => {
+                  const totalCarbon = recommendations.reduce((s, r) => s + (r.carbon_reduction_gco2e || 0), 0);
+                  const totalMonthlySaved = recommendations.reduce((s, r) => s + (r.cost_savings_per_month_usd || 0), 0);
+                  if (totalCarbon <= 0 && totalMonthlySaved <= 0) return null;
+                  const fmtMoney = n => n >= 1000 ? `$${(n/1000).toFixed(1)}k` : `$${Number(n).toFixed(0)}`;
+                  return (
+                    <div style={{ background:`${T.green}18`, border:`1px solid ${T.green}55`, borderRadius:8, padding:16, marginBottom:16 }}>
+                      <div style={{ color:T.green, fontWeight:700, fontSize:13, marginBottom:10 }}>
+                        Combined Impact — All {recommendations.length} Recommendations
+                      </div>
+                      <div style={{ display:'flex', gap:24, flexWrap:'wrap' }}>
+                        {totalCarbon > 0 && (
+                          <div>
+                            <div style={{ fontSize:11, color:T.dim, marginBottom:2 }}>Carbon Saved / hour</div>
+                            <div style={{ fontSize:22, fontWeight:700, color:T.green }}>{fmtLarge(totalCarbon)} gCO₂eq</div>
+                            {carbonEquivalent(totalCarbon * 8760) && (
+                              <div style={{ fontSize:11, color:T.dim, marginTop:2 }}>{carbonEquivalent(totalCarbon * 8760)} / year</div>
+                            )}
+                          </div>
+                        )}
+                        {totalMonthlySaved > 0 && (
+                          <div>
+                            <div style={{ fontSize:11, color:T.dim, marginBottom:2 }}>Cost Saved / month</div>
+                            <div style={{ fontSize:22, fontWeight:700, color:T.green }}>{fmtMoney(totalMonthlySaved)}</div>
+                            <div style={{ fontSize:11, color:T.dim, marginTop:2 }}>{fmtMoney(totalMonthlySaved * 12)} / year</div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 <div style={{ display:'flex', flexDirection:'column', gap:12 }}>
                   {recommendations.map((rec, i) => {
                     const icons = { region_relocation:'🌍', server_rightsizing:'⚙️', time_shifting:'⏰', replica_scaledown:'📉', cloud_migration:'☁️' };
                     const priorityColors = { high:T.red, medium:T.amber, low:T.blue };
+                    const fmtMoney = n => n >= 1000 ? `$${(n/1000).toFixed(1)}k` : `$${Number(n).toFixed(0)}`;
                     return (
                       <div key={i} style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:8, padding:16 }}>
                         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'start', marginBottom:12 }}>
                           <div style={{ display:'flex', alignItems:'center', gap:8 }}>
                             <span style={{ fontSize:20 }}>{icons[rec.type]}</span>
                             <span style={{ fontWeight:600, fontSize:15 }}>{rec.title}</span>
+                            {rec.recommended && <Badge color={T.green}>BEST</Badge>}
                           </div>
                           <Badge color={priorityColors[rec.priority]}>{rec.priority.toUpperCase()}</Badge>
                         </div>
-                        
-                        {rec.carbon_reduction_percent && (
+
+                        {/* Carbon metric — handles both regular recs and cloud_migration */}
+                        {(rec.carbon_reduction_percent || rec.carbon_delta_percent) && (
                           <div style={{ display:'flex', alignItems:'center', gap:16, marginBottom:12 }}>
                             <div style={{ flex:1, background:T.bg, borderRadius:6, padding:12 }}>
-                              <div style={{ fontSize:11, color:T.dim, marginBottom:4 }}>Carbon Reduction</div>
-                              <div style={{ fontSize:24, fontWeight:700, color:T.green }}>
-                                {fmt(rec.carbon_reduction_percent)}%
+                              <div style={{ fontSize:11, color:T.dim, marginBottom:4 }}>
+                                {rec.type === 'cloud_migration' ? 'Carbon Delta' : 'Carbon Reduction'}
+                              </div>
+                              <div style={{ fontSize:24, fontWeight:700, color: (rec.carbon_improves === false) ? T.amber : T.green }}>
+                                {rec.type === 'cloud_migration'
+                                  ? `${rec.carbon_delta_percent > 0 ? '-' : '+'}${fmt(Math.abs(rec.carbon_delta_percent))}%`
+                                  : `${fmt(rec.carbon_reduction_percent)}%`}
                               </div>
                             </div>
-                            {rec.carbon_reduction_gco2e && (
+                            {(rec.carbon_reduction_gco2e || rec.carbon_delta_gco2e) && (
                               <div style={{ flex:1, background:T.bg, borderRadius:6, padding:12 }}>
-                                <div style={{ fontSize:11, color:T.dim, marginBottom:4 }}>Saved</div>
-                                <div style={{ fontSize:20, fontWeight:700, color:T.green }}>
-                                  {fmtLarge(rec.carbon_reduction_gco2e)} gCO₂eq
+                                <div style={{ fontSize:11, color:T.dim, marginBottom:4 }}>
+                                  {rec.carbon_delta_gco2e < 0 ? 'Carbon Added' : 'Saved'}
                                 </div>
+                                <div style={{ fontSize:20, fontWeight:700, color: (rec.carbon_delta_gco2e < 0) ? T.amber : T.green }}>
+                                  {fmtLarge(Math.abs(rec.carbon_reduction_gco2e || rec.carbon_delta_gco2e))} gCO₂eq
+                                </div>
+                              </div>
+                            )}
+                            {rec.cost_savings_per_month_usd && (
+                              <div style={{ flex:1, background:T.bg, borderRadius:6, padding:12 }}>
+                                <div style={{ fontSize:11, color:T.dim, marginBottom:4 }}>Cost Saved</div>
+                                <div style={{ fontSize:18, fontWeight:700, color:T.green }}>
+                                  {fmtMoney(rec.cost_savings_per_month_usd)}/mo
+                                </div>
+                                {rec.cost_savings_per_year_usd && (
+                                  <div style={{ fontSize:11, color:T.dim, marginTop:2 }}>
+                                    {fmtMoney(rec.cost_savings_per_year_usd)}/yr
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                            {rec.type === 'cloud_migration' && rec.monthly_cost_usd && (
+                              <div style={{ flex:1, background:T.bg, borderRadius:6, padding:12 }}>
+                                <div style={{ fontSize:11, color:T.dim, marginBottom:4 }}>Est. Cloud Cost</div>
+                                <div style={{ fontSize:18, fontWeight:700, color:T.blue }}>
+                                  {fmtMoney(rec.monthly_cost_usd)}/mo
+                                </div>
+                                <div style={{ fontSize:11, color:T.dim, marginTop:2 }}>OpEx vs CapEx</div>
                               </div>
                             )}
                           </div>
                         )}
-                        
+
                         <div style={{ fontSize:12, color:T.dim, marginBottom:8 }}>{rec.notes}</div>
-                        
+
                         {rec.type === 'region_relocation' && (
                           <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8, fontSize:12 }}>
                             <div><strong>Current:</strong> {rec.current_region}</div>
@@ -832,17 +1267,29 @@ export default function App() {
                             <div><strong>Renewables:</strong> {rec.renewable_percent}%</div>
                           </div>
                         )}
-                        
+
                         {rec.type === 'server_rightsizing' && (
                           <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8, fontSize:12 }}>
                             <div><strong>Current:</strong> {rec.current_server}</div>
                             <div><strong>Recommended:</strong> <span style={{ color:T.green }}>{rec.recommended_server}</span></div>
                             {rec.cost_reduction_percent && (
-                              <div><strong>Cost Savings:</strong> <span style={{ color:T.green }}>{fmt(rec.cost_reduction_percent)}%</span></div>
+                              <div><strong>Cost Reduction:</strong> <span style={{ color:T.green }}>{fmt(rec.cost_reduction_percent)}%</span></div>
+                            )}
+                            {rec.cost_savings_per_month_usd && (
+                              <div><strong>Saves:</strong> <span style={{ color:T.green }}>{fmtMoney(rec.cost_savings_per_month_usd)}/mo ({fmtMoney(rec.cost_savings_per_year_usd)}/yr)</span></div>
                             )}
                           </div>
                         )}
-                        
+
+                        {rec.type === 'replica_scaledown' && (
+                          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8, fontSize:12 }}>
+                            <div><strong>Replicas:</strong> {rec.current_replicas} → <span style={{ color:T.green }}>{rec.recommended_replicas}</span></div>
+                            {rec.cost_savings_per_month_usd && (
+                              <div><strong>Saves:</strong> <span style={{ color:T.green }}>{fmtMoney(rec.cost_savings_per_month_usd)}/mo</span></div>
+                            )}
+                          </div>
+                        )}
+
                         {rec.type === 'time_shifting' && (
                           <div style={{ fontSize:12 }}>
                             <strong>Best Hours:</strong> <span style={{ color:T.green }}>{rec.best_hours}</span>
@@ -851,12 +1298,10 @@ export default function App() {
 
                         {rec.type === 'cloud_migration' && (
                           <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8, fontSize:12 }}>
-                            <div><strong>Current:</strong> {rec.current_server} @ {rec.current_region}</div>
+                            <div><strong>Provider:</strong> <span style={{ color:T.blue }}>{rec.cloud_provider}</span></div>
                             <div><strong>Target:</strong> <span style={{ color:T.green }}>{rec.recommended_server} @ {rec.recommended_region}</span></div>
-                            <div><strong>PUE (on-prem → Azure):</strong> <span style={{ color:T.amber }}>{rec.pue_current}</span> → <span style={{ color:T.green }}>{rec.pue_azure}</span> <span style={{ color:T.green }}>(-{rec.pue_saving_percent}%)</span></div>
-                            <div><strong>Grid Intensity:</strong> {rec.grid_intensity_gco2_kwh} gCO₂/kWh ({rec.renewable_percent}% renewable)</div>
-                            <div><strong>Est. Cost:</strong> <span style={{ color:T.blue }}>${rec.estimated_cost_per_hour_usd}/hr</span></div>
-                            <div><strong>Model:</strong> {rec.cost_model}</div>
+                            <div><strong>PUE:</strong> <span style={{ color:T.amber }}>{rec.pue_current}</span> → <span style={{ color:T.green }}>{rec.pue_cloud}</span> <span style={{ color:T.green }}>(-{rec.pue_saving_percent}%)</span></div>
+                            <div><strong>Grid:</strong> {rec.grid_intensity_gco2_kwh} gCO₂/kWh ({rec.renewable_percent}% renewable)</div>
                           </div>
                         )}
                       </div>
@@ -1005,6 +1450,193 @@ export default function App() {
         </Card>
 
       </div>
+
+      {/* ADD YOUR APP SIDE PANEL */}
+      {panelOpen && (
+        <>
+          {/* backdrop */}
+          <div onClick={closePanel} style={{ position:'fixed', inset:0, background:'#00000066', zIndex:200 }}/>
+          {/* panel */}
+          <div style={{
+            position:'fixed', top:0, right:0, bottom:0, width:'min(480px,100vw)',
+            background:T.surf, borderLeft:`1px solid ${T.border}`,
+            zIndex:201, overflowY:'auto', display:'flex', flexDirection:'column',
+          }}>
+            {/* panel header */}
+            <div style={{ padding:'16px 20px', borderBottom:`1px solid ${T.border}`, background:T.surf2, display:'flex', justifyContent:'space-between', alignItems:'center', flexShrink:0 }}>
+              <div>
+                <div style={{ fontWeight:700, fontSize:16 }}>Add Your App</div>
+                <div style={{ fontSize:12, color:T.dim, marginTop:2 }}>Changes are session-only — download your config to save.</div>
+              </div>
+              <button className="btn-secondary" style={{ padding:'4px 10px' }} onClick={closePanel}>✕</button>
+            </div>
+
+            <div style={{ padding:20, display:'flex', flexDirection:'column', gap:16, flex:1 }}>
+
+              {/* CSV Import / Sample */}
+              <div style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:8, padding:'10px 14px', display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:8 }}>
+                <span style={{ fontSize:12, color:T.dim }}>Import a saved config or download a sample to get started.</span>
+                <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+                  <button className="btn-secondary" style={{ fontSize:12, padding:'5px 12px' }}
+                    onClick={() => importCSVRef.current?.click()}>
+                    ⬆ Import CSV
+                  </button>
+                  <button className="btn-secondary" style={{ fontSize:12, padding:'5px 12px' }}
+                    onClick={() => downloadSampleCSV(false)}
+                    title="Sample CSV for a cloud provider app">
+                    ⬇ Cloud Sample
+                  </button>
+                  <button className="btn-secondary" style={{ fontSize:12, padding:'5px 12px' }}
+                    onClick={() => downloadSampleCSV(true)}
+                    title="Sample CSV for an on-premises app">
+                    ⬇ On-Prem Sample
+                  </button>
+                </div>
+                <input ref={importCSVRef} type="file" accept=".csv" style={{ display:'none' }}
+                  onChange={handleImportCSV} />
+              </div>
+
+              {/* App Name */}
+              <label style={{ display:'flex', flexDirection:'column', gap:4 }}>
+                <span style={{ fontSize:12, color:T.dim, fontWeight:600, textTransform:'uppercase', letterSpacing:.5 }}>App Name</span>
+                <input value={form.app_name} onChange={e => setField('app_name', e.target.value)}
+                  placeholder="My Workload" maxLength={80}
+                  style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:6, padding:'8px 12px', color:T.text, fontSize:14, outline:'none', width:'100%' }}/>
+              </label>
+
+              {/* Cloud Provider */}
+              <label style={{ display:'flex', flexDirection:'column', gap:4 }}>
+                <span style={{ fontSize:12, color:T.dim, fontWeight:600, textTransform:'uppercase', letterSpacing:.5 }}>Provider</span>
+                <select value={form.provider} onChange={e => { setField('provider', e.target.value); setField('server_type', ''); setField('region', ''); }}
+                  style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:6, padding:'8px 12px', color:T.text, fontSize:14, outline:'none', width:'100%' }}>
+                  <option value="">— Select provider —</option>
+                  <option value="On-Premises">On-Premises / Self-Hosted</option>
+                  {[...new Set(serverList.map(s => s.provider).filter(Boolean))].sort().map(p => (
+                    <option key={p} value={p}>{p}</option>
+                  ))}
+                </select>
+              </label>
+
+              {/* Server Type (cloud) OR manual hardware specs (on-prem) */}
+              {form.provider === 'On-Premises' ? (
+                <div style={{ borderTop:`1px solid ${T.border}`, paddingTop:4 }}>
+                  <div style={{ fontSize:12, color:T.dim, fontWeight:600, textTransform:'uppercase', letterSpacing:.5, marginBottom:12 }}>Hardware Specs</div>
+                  <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12 }}>
+                    {[
+                      { label:'vCPUs', key:'vcpus', min:1, max:10000, step:1, hint:'Total vCPUs on the host' },
+                      { label:'RAM (GB)', key:'memory_gb', min:1, max:100000, step:1, hint:'Total RAM on the host' },
+                      { label:'CPU TDP (Watts)', key:'cpu_tdp_watts', min:1, max:10000, step:1, hint:'Rated thermal design power of the CPU(s)' },
+                      { label:'PUE', key:'pue', min:1.0, max:3.0, step:0.01, hint:'Power Usage Effectiveness of your data centre (1.0 = ideal, 1.5 = typical)' },
+                    ].map(({ label, key, min, max, step, hint }) => (
+                      <label key={key} style={{ display:'flex', flexDirection:'column', gap:4 }}>
+                        <span style={{ fontSize:12, color:T.dim }} title={hint}>{label} ℹ</span>
+                        <input type="number" min={min} max={max} step={step} value={form[key]}
+                          onChange={e => setField(key, e.target.value)}
+                          style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:6, padding:'8px 10px', color:T.text, fontSize:14, outline:'none', width:'100%' }}/>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <label style={{ display:'flex', flexDirection:'column', gap:4 }}>
+                  <span style={{ fontSize:12, color:T.dim, fontWeight:600, textTransform:'uppercase', letterSpacing:.5 }}>Server Type</span>
+                  <select value={form.server_type} onChange={e => setField('server_type', e.target.value)}
+                    disabled={!form.provider}
+                    style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:6, padding:'8px 12px', color:T.text, fontSize:14, outline:'none', width:'100%', opacity: form.provider ? 1 : 0.5 }}>
+                    <option value="">— Select server type —</option>
+                    {serverList.filter(s => s.provider === form.provider).map(s => (
+                      <option key={s.name} value={s.name}>{s.name} ({s.vcpus} vCPUs, {s.memory_gb} GB)</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {/* Region — filtered by selected provider */}
+              <label style={{ display:'flex', flexDirection:'column', gap:4 }}>
+                <span style={{ fontSize:12, color:T.dim, fontWeight:600, textTransform:'uppercase', letterSpacing:.5 }}>Region</span>
+                <select value={form.region} onChange={e => setField('region', e.target.value)}
+                  disabled={!form.provider}
+                  style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:6, padding:'8px 12px', color:T.text, fontSize:14, outline:'none', width:'100%', opacity: form.provider ? 1 : 0.5 }}>
+                  <option value="">— Select region —</option>
+                  {regions
+                    .filter(r => r.provider === form.provider)
+                    .map(r => (
+                      <option key={r.name} value={r.name}>
+                        {r.location} ({r.name}) — {r.renewable_percent}% renewable
+                      </option>
+                    ))
+                  }
+                </select>
+              </label>
+
+              {/* Server Count */}
+              <label style={{ display:'flex', flexDirection:'column', gap:4 }}>
+                <span style={{ fontSize:12, color:T.dim, fontWeight:600, textTransform:'uppercase', letterSpacing:.5 }}>Server Count (instances)</span>
+                <input type="number" min={1} max={10000} value={form.server_count} onChange={e => setField('server_count', e.target.value)}
+                  style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:6, padding:'8px 12px', color:T.text, fontSize:14, outline:'none', width:'100%' }}/>
+              </label>
+
+              <div style={{ borderTop:`1px solid ${T.border}`, paddingTop:4 }}>
+                <div style={{ fontSize:12, color:T.dim, fontWeight:600, textTransform:'uppercase', letterSpacing:.5, marginBottom:12 }}>Usage</div>
+                <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12 }}>
+                  {[
+                    { label:'CPU %', key:'cpu_utilization_percent', min:0, max:100 },
+                    { label:'Memory %', key:'memory_utilization_percent', min:0, max:100 },
+                  ].map(({ label, key, min, max }) => (
+                    <label key={key} style={{ display:'flex', flexDirection:'column', gap:4 }}>
+                      <span style={{ fontSize:12, color:T.dim }}>{label}</span>
+                      <input type="number" min={min} max={max} value={form[key]} onChange={e => setField(key, e.target.value)}
+                        style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:6, padding:'8px 10px', color:T.text, fontSize:14, outline:'none', width:'100%' }}/>
+                    </label>
+                  ))}
+                </div>
+                <label style={{ display:'flex', flexDirection:'column', gap:4, marginTop:12 }}>
+                  <span style={{ fontSize:12, color:T.dim }}>Network Egress (Gbps)</span>
+                  <input type="number" min={0} step={0.01} value={form.network_egress_gbps} onChange={e => setField('network_egress_gbps', e.target.value)}
+                    style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:6, padding:'8px 12px', color:T.text, fontSize:14, outline:'none', width:'100%' }}/>
+                </label>
+              </div>
+
+              <div style={{ borderTop:`1px solid ${T.border}`, paddingTop:4 }}>
+                <div style={{ fontSize:12, color:T.dim, fontWeight:600, textTransform:'uppercase', letterSpacing:.5, marginBottom:12 }}>Functional Unit</div>
+                <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12 }}>
+                  <label style={{ display:'flex', flexDirection:'column', gap:4 }}>
+                    <span style={{ fontSize:12, color:T.dim }}>Type (e.g. request, view)</span>
+                    <input value={form.functional_unit_type} onChange={e => setField('functional_unit_type', e.target.value)}
+                      maxLength={60}
+                      style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:6, padding:'8px 10px', color:T.text, fontSize:14, outline:'none', width:'100%' }}/>
+                  </label>
+                  <label style={{ display:'flex', flexDirection:'column', gap:4 }}>
+                    <span style={{ fontSize:12, color:T.dim }}>Count per hour</span>
+                    <input type="number" min={1} value={form.functional_unit_per_hour} onChange={e => setField('functional_unit_per_hour', e.target.value)}
+                      style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:6, padding:'8px 10px', color:T.text, fontSize:14, outline:'none', width:'100%' }}/>
+                  </label>
+                </div>
+              </div>
+
+              {formError && (
+                <div style={{ padding:'10px 14px', background:T.red+'22', border:`1px solid ${T.red}`, borderRadius:6, fontSize:13, color:T.red }}>
+                  {formError}
+                </div>
+              )}
+            </div>
+
+            {/* panel footer */}
+            <div style={{ padding:'16px 20px', borderTop:`1px solid ${T.border}`, background:T.surf2, display:'flex', gap:8, flexShrink:0, flexWrap:'wrap' }}>
+              <button className="btn-primary" style={{ flex:1, minWidth:120 }}
+                disabled={formLoading || !form.provider || !form.region || !form.app_name || (form.provider !== 'On-Premises' && !form.server_type)}
+                onClick={submitCustomApp}>
+                {formLoading ? 'Calculating…' : '⚡ Calculate SCI'}
+              </button>
+              <button className="btn-secondary" onClick={exportCSV}
+                title="Download current form as CSV">
+                ⬇ Export
+              </button>
+              <button className="btn-secondary" onClick={closePanel}>Cancel</button>
+            </div>
+          </div>
+        </>
+      )}
     </>
   );
 }

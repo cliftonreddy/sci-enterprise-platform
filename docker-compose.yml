@@ -50,6 +50,10 @@ services:
       - EIA_API_KEY=${EIA_API_KEY:-}
       - CF_API_TOKEN=${CF_API_TOKEN:-}
       - DO_API_TOKEN=${DO_API_TOKEN:-}
+      - GCP_BILLING_API_KEY=${GCP_BILLING_API_KEY:-}
+      - ADMIN_UUID=${ADMIN_UUID:-}
+      - JWT_SECRET=${JWT_SECRET:-}
+      - WEB_CONCURRENCY=${WEB_CONCURRENCY:-3}
     volumes:
       - ./data:/app/data:ro
       - ${KUBECONFIG_DIR:-./ucp-bundle}:/app/kubeconfig:ro
