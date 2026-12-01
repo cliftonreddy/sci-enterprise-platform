@@ -19,10 +19,17 @@ CompositeMetricsProvider          — tries multiple MetricsProviders in order,
 """
 from __future__ import annotations
 
+import os
 import time
 from datetime import datetime, timedelta, timezone
 
 import requests as http
+
+# Resource IDs are read from env vars (preferred) so they never appear in
+# committed config files. Apps opt in via "cf_live": true / "do_live": true
+# in their config.json.
+_CF_ZONE_ID    = os.environ.get("CF_ZONE_ID", "")
+_DO_DROPLET_ID = os.environ.get("DO_DROPLET_ID", "")
 
 from .base import FunctionalUnitProvider, MetricsProvider, MetricsResult
 
@@ -54,7 +61,7 @@ class CloudflareFunctionalUnitProvider(FunctionalUnitProvider):
         if not self._token:
             return None
 
-        zone_id = config.get("cf_zone_id")
+        zone_id = _CF_ZONE_ID if config.get("cf_live") else config.get("cf_zone_id")
         if not zone_id:
             return None
 
@@ -168,7 +175,7 @@ class DigitalOceanMetricsProvider(MetricsProvider):
             return None
 
         config     = self._apps_configs.get(app_name, {})
-        droplet_id = config.get("do_droplet_id")
+        droplet_id = _DO_DROPLET_ID if config.get("do_live") else config.get("do_droplet_id")
         if not droplet_id:
             return None
 
