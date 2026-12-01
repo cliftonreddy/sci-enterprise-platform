@@ -62,6 +62,24 @@ class GridIntensityProvider(ABC):
         fallback_gco2: float,
     ) -> GridIntensityResult: ...
 
+    def get_intensity_cached(
+        self,
+        em_zone: str | None,
+        watttime_region: str | None,
+        fallback_gco2: float,
+        eia_respondent: str | None = None,
+    ) -> GridIntensityResult:
+        """Return cached intensity if available, static fallback otherwise.
+        Never makes an API call — safe to call during hot request paths.
+        Override in providers that maintain a cache.
+        """
+        from providers.grid import _static
+        return _static(fallback_gco2, em_zone or eia_respondent or watttime_region)
+
+    def health_check(self) -> bool:
+        """Verify credentials and connectivity. Override in live providers."""
+        return True
+
     @property
     def name(self) -> str:
         return self.__class__.__name__

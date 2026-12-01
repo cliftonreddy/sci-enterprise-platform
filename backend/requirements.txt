@@ -1,5 +1,9 @@
 flask==3.0.2
 flask-cors==4.0.0
+flask-limiter==3.5.0
 gunicorn==21.2.0
+gevent==24.2.1
 requests==2.31.0
 google-analytics-data==0.18.3
+PyJWT==2.9.0
+boto3==1.35.0

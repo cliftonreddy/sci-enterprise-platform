@@ -14,7 +14,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/app.py .
 COPY backend/providers/ ./providers/
+COPY backend/gunicorn.conf.py .
 
 EXPOSE 5000
 
-CMD ["gunicorn", "app:app", "--bind", "0.0.0.0:5000", "--workers", "1", "--timeout", "120", "--capture-output", "--access-logfile", "-"]
+CMD ["gunicorn", "-c", "gunicorn.conf.py", "app:app"]

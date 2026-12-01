@@ -47,6 +47,22 @@ services:
       - ADO_PROJECTS=${ADO_PROJECTS:-}
       - LANGUAGE_OPTIMIZER_URL=http://language-optimizer:8000
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - EIA_API_KEY=${EIA_API_KEY:-}
+      - CF_API_TOKEN=${CF_API_TOKEN:-}
+      - CF_ZONE_ID=${CF_ZONE_ID:-}
+      - DO_API_TOKEN=${DO_API_TOKEN:-}
+      - DO_DROPLET_ID=${DO_DROPLET_ID:-}
+      - GCP_BILLING_API_KEY=${GCP_BILLING_API_KEY:-}
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID:-}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
+      - ADMIN_UUID=${ADMIN_UUID:-}
+      - JWT_SECRET=${JWT_SECRET:-}
+      - WEB_CONCURRENCY=${WEB_CONCURRENCY:-5}
+      - RATE_LIMIT_DEFAULT=${RATE_LIMIT_DEFAULT:-60 per minute}
+      - RATE_LIMIT_CUSTOM_SCI=${RATE_LIMIT_CUSTOM_SCI:-20 per minute}
+      - RATE_LIMIT_LANG_OPT=${RATE_LIMIT_LANG_OPT:-5 per minute}
+      - RATE_LIMIT_COMPARE=${RATE_LIMIT_COMPARE:-10 per minute}
+      - RATE_LIMIT_ADMIN=${RATE_LIMIT_ADMIN:-5 per minute}
     volumes:
       - ./data:/app/data:ro
       - ${KUBECONFIG_DIR:-./ucp-bundle}:/app/kubeconfig:ro
