@@ -15,7 +15,7 @@ Architecture:
 
 from __future__ import annotations
 
-import json, os, time, csv, traceback, subprocess
+import json, os, time, csv, traceback, subprocess, math
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
@@ -26,7 +26,6 @@ from collections import defaultdict
 from flask import Flask, Response, jsonify, request
 from flask_cors import CORS
 from flask_limiter import Limiter
-from flask_limiter.util import get_remote_address
 import requests as http
 
 import jwt
@@ -44,10 +43,25 @@ app  = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 1 * 1024 * 1024  # 1 MB POST body cap
 CORS(app)
 
+def _rate_limit_key() -> str:
+    cf_ip = request.headers.get("cf-connecting-ip")
+    if cf_ip:
+        return f"ip:{cf_ip}"
+    forwarded = request.headers.get("x-forwarded-for", "")
+    if forwarded:
+        return f"ip:{forwarded.split(',')[0].strip()}"
+    return f"ip:{request.remote_addr or 'unknown'}"
+
+_RATE_DEFAULT    = os.environ.get("RATE_LIMIT_DEFAULT",    "60 per minute")
+_RATE_CUSTOM_SCI = os.environ.get("RATE_LIMIT_CUSTOM_SCI", "20 per minute")
+_RATE_LANG_OPT   = os.environ.get("RATE_LIMIT_LANG_OPT",   "5 per minute")
+_RATE_COMPARE    = os.environ.get("RATE_LIMIT_COMPARE",     "10 per minute")
+_RATE_ADMIN      = os.environ.get("RATE_LIMIT_ADMIN",       "5 per minute")
+
 limiter = Limiter(
-    get_remote_address,
+    _rate_limit_key,
     app=app,
-    default_limits=["60 per minute"],
+    default_limits=[_RATE_DEFAULT],
     storage_uri="memory://",
 )
 
@@ -104,10 +118,13 @@ DO_API_TOKEN = os.getenv("DO_API_TOKEN", "")
 
 # ── Live cloud pricing ────────────────────────────────────────────────────────
 # GCP_BILLING_API_KEY: read-only key for Cloud Billing API (free, no expiry)
+# AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY: IAM user with pricing:GetProducts only
 # ADMIN_UUID / JWT_SECRET: protect POST /api/admin/reload-prices
-GCP_BILLING_API_KEY = os.getenv("GCP_BILLING_API_KEY", "")
-ADMIN_UUID          = os.getenv("ADMIN_UUID", "")
-JWT_SECRET          = os.getenv("JWT_SECRET", "")
+GCP_BILLING_API_KEY  = os.getenv("GCP_BILLING_API_KEY", "")
+AWS_ACCESS_KEY_ID    = os.getenv("AWS_ACCESS_KEY_ID", "")
+AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY", "")
+ADMIN_UUID           = os.getenv("ADMIN_UUID", "")
+JWT_SECRET           = os.getenv("JWT_SECRET", "")
 
 # ── Azure DevOps CI/CD ────────────────────────────────────────────────────────
 # ADO_ORGS:       comma-separated collection/org names
@@ -587,6 +604,100 @@ def calculate_sci_for_app(app_name: str, duration_hours: float = 1.0,
     }
 
 
+# ── CA-CRI helpers ───────────────────────────────────────────────────────────
+
+# Boavizta-calibrated embodied carbon per server category.
+# (TE = total lifecycle kg CO₂e, EL = expected lifespan years)
+# Sources: Boavizta hardware database v2, Dell/HP published lifecycle assessments.
+_BOAVIZTA_EMBODIED: dict[str, tuple[float, int]] = {
+    "cloud":       (100, 3),  # Cloud VMs — pro-rated share of host hardware
+    "vsphere":     (120, 4),  # VMware vSphere VMs — pro-rated share
+    "hyperv":      (120, 4),  # Hyper-V VMs
+    "build-node":  (120, 4),  # Build agent VM (vSphere-class)
+    "rack-1u":     (500, 4),  # Physical 1U rack server (1-socket)
+    "rack-2u":     (800, 4),  # Physical 2U rack server (2-socket, e.g. R740)
+    "workstation": (450, 4),  # Tower / workstation
+}
+
+
+def _get_boavizta_embodied(server_type: str) -> tuple[float, int, str]:
+    """Return (total_embodied_kg_co2e, expected_lifespan_years, category_label)."""
+    st = server_type.lower()
+    if any(x in st for x in ("do-", "droplet", "aws-", "azure-", "gcp-")):
+        return (*_BOAVIZTA_EMBODIED["cloud"], "cloud-vm")
+    if "build-node" in st or "build_node" in st:
+        return (*_BOAVIZTA_EMBODIED["build-node"], "build-node-vm")
+    if any(x in st for x in ("vsphere", "vmware")):
+        return (*_BOAVIZTA_EMBODIED["vsphere"], "vsphere-vm")
+    if any(x in st for x in ("hyperv", "hyper-v")):
+        return (*_BOAVIZTA_EMBODIED["hyperv"], "hyperv-vm")
+    if "1u" in st:
+        return (*_BOAVIZTA_EMBODIED["rack-1u"], "rack-1u")
+    if any(x in st for x in ("2u", "r740", "r640", "r630")):
+        return (*_BOAVIZTA_EMBODIED["rack-2u"], "rack-2u")
+    if any(x in st for x in ("workstation", "tower")):
+        return (*_BOAVIZTA_EMBODIED["workstation"], "workstation")
+    return (300, 4, "default")
+
+
+def _cacri_r_score(
+    L0: float, beta: float, years_post_support: float,
+    I: float, r: float,
+    t_detect_min: float, t_restore_min: float, t_max_min: float,
+) -> float:
+    """
+    CA-CRI node resilience score (Marques & Dias 2024).
+    R_i = 1 − L_i × I_i × D_i × Ψ_i
+    """
+    L   = min(1.0, L0 * ((1 + beta) ** years_post_support))
+    D   = 1.0 - r
+    psi = min(1.0, (t_detect_min + t_restore_min) / max(t_max_min, 1))
+    return max(0.0, 1.0 - L * I * D * psi)
+
+
+def _cacri_min_servers(
+    mission_critical: bool,
+    rto_minutes: float,
+    vm_boot_minutes: float,
+    r_score: float,
+) -> int:
+    """
+    Minimum safe server count (CA-CRI floor).
+    Returns 1 only when non-critical AND a single VM can recover within RTO.
+    """
+    if r_score < 0.5 or mission_critical or vm_boot_minutes >= rto_minutes:
+        return 2
+    return 1
+
+
+def _synthetic_hourly_cpu(
+    workload_pattern: str,
+    peak_start_hr: int,
+    peak_end_hr: int,
+    avg_cpu_pct: float,
+) -> list[float]:
+    """
+    24-point synthetic CPU % profile based on workload pattern and peak hours.
+    Peak hours run at avg_cpu × peak_mult; off-peak at avg_cpu × offpeak_mult.
+    """
+    _MULTS: dict[str, tuple[float, float]] = {
+        "ci_build":   (1.4, 0.07),
+        "burst":      (1.4, 0.10),
+        "continuous": (1.1, 0.90),
+        "scheduled":  (0.5, 0.05),
+        "on_demand":  (1.5, 0.15),
+    }
+    pk_m, op_m = _MULTS.get(workload_pattern, (1.2, 0.20))
+    profile = []
+    for hr in range(24):
+        if peak_end_hr > peak_start_hr:
+            is_peak = peak_start_hr <= hr < peak_end_hr
+        else:
+            is_peak = hr >= peak_start_hr or hr < peak_end_hr
+        profile.append(round(min(100.0, avg_cpu_pct * (pk_m if is_peak else op_m)), 1))
+    return profile
+
+
 # ══════════════════════════════════════════════════════════════════════════════
 #  OPTIMIZATION ENGINE
 # ══════════════════════════════════════════════════════════════════════════════
@@ -623,8 +734,24 @@ def generate_optimization_recommendations(app_name: str, current_sci: dict) -> l
         if region["name"] not in avail_regions:
             continue
         
-        # estimate carbon with this region's intensity
-        new_intensity = region["fallback_intensity_gco2_kwh"]
+        # use cached live intensity for destination — never blocks on API call
+        # cache is populated by current-region lookups; static fallback if not yet cached
+        _p = _get_providers()
+        _dest_fallback = region["fallback_intensity_gco2_kwh"]
+        _dest_respondent = region.get("eia_respondent")
+        _dest_zone = region.get("em_zone")
+        if _p.eia and _dest_respondent:
+            dest_grid = _p.eia.get_intensity_cached(
+                _dest_zone, region.get("watttime_region"), _dest_fallback,
+                eia_respondent=_dest_respondent,
+            )
+        elif _p.em and _dest_zone:
+            dest_grid = _p.em.get_intensity_cached(
+                _dest_zone, region.get("watttime_region"), _dest_fallback,
+            )
+        else:
+            dest_grid = {"intensity_gco2_kwh": _dest_fallback, "source": "static-fallback"}
+        new_intensity = dest_grid["intensity_gco2_kwh"]
         old_intensity = current_sci["grid_intensity_gco2_kwh"]
         
         if new_intensity >= old_intensity:
@@ -640,6 +767,19 @@ def generate_optimization_recommendations(app_name: str, current_sci: dict) -> l
         if carbon_reduction_pct < 5:  # threshold
             continue
         
+        # cost delta — look up price in destination region vs current region
+        cur_price  = _pricing.get_price(current_server)
+        dest_price = _pricing.get_price_for_region(current_server, region["name"])
+        cost_delta: dict = {}
+        if cur_price and dest_price:
+            server_count_rr = current_sci.get("server_count", 1)
+            monthly_delta = (dest_price - cur_price) * server_count_rr * 730
+            cost_delta = {
+                "cost_savings_per_month_usd": round(-monthly_delta, 2),
+                "cost_savings_per_year_usd":  round(-monthly_delta * 12, 2),
+                "cost_delta_direction": "cheaper" if monthly_delta < 0 else ("same" if monthly_delta == 0 else "more_expensive"),
+            }
+
         recommendations.append({
             "type": "region_relocation",
             "priority": "high" if carbon_reduction_pct > 20 else "medium",
@@ -650,8 +790,8 @@ def generate_optimization_recommendations(app_name: str, current_sci: dict) -> l
             "carbon_reduction_percent": round(carbon_reduction_pct, 1),
             "new_grid_intensity": new_intensity,
             "renewable_percent": region["renewable_percent"],
-            "estimated_cost_impact": "neutral" if not current_cost else "variable",
             "notes": region.get("notes", ""),
+            **cost_delta,
         })
     
     # ────────────────────────────────────────────────────────────────────────
@@ -884,37 +1024,277 @@ def generate_optimization_recommendations(app_name: str, current_sci: dict) -> l
                 ),
             })
 
-        # Best carbon + lowest cost combination ranks first
+        # Only show options that actually reduce carbon — no point recommending a dirtier cloud
+        migration_options = [o for o in migration_options if o["carbon_improves"]]
         migration_options.sort(key=lambda x: x["_sort"])
         for idx, opt in enumerate(migration_options):
             opt["recommended"] = (idx == 0)
-            opt["priority"] = "high" if (idx == 0 and opt["carbon_improves"]) else "medium"
+            opt["priority"] = "high" if idx == 0 else "medium"
             del opt["_sort"]
             recommendations.append(opt)
 
     # ────────────────────────────────────────────────────────────────────────
-    #  4. TIME-SHIFTING (for batch workloads)
+    #  4. TIME-SHIFTING (for scheduled / batch / CI workloads)
     # ────────────────────────────────────────────────────────────────────────
     app_config = (_apps_cache.get(app_name) or {}).get("config", {})
-    if "batch" in app_config.get("workload_pattern", {}).get("type", "").lower():
+
+    # Support simple top-level string OR legacy nested workload_pattern object
+    _wp = app_config.get("workload_pattern")
+    if isinstance(_wp, dict):
+        _wtype = _wp.get("type", "").lower()
+        if any(x in _wtype for x in ("ci", "build", "burst")):
+            _wp = "ci_build"
+        elif any(x in _wtype for x in ("batch", "scheduled", "nightly")):
+            _wp = "scheduled"
+        elif "demand" in _wtype:
+            _wp = "on_demand"
+        else:
+            _wp = "continuous"
+    workload_pattern = _wp or "continuous"
+
+    if workload_pattern != "continuous":
+        _p = _get_providers()
         region_info = next((r for r in _regions_cache if r["name"] == current_region), None)
-        if region_info and region_info.get("typical_best_hours"):
+        _eia_respondent = None
+        if region_info:
+            _eia_respondent = region_info.get("eia_respondent") or region_info.get("eia_fallback_respondent")
+
+        hourly_data: list[dict] = []
+        if _p.eia and _eia_respondent:
+            hourly_data = _p.eia.get_hourly_intensity(_eia_respondent)
+
+        if hourly_data and len(hourly_data) >= 12:
+            _intensities = [h["intensity_gco2_kwh"] for h in hourly_data]
+            _avg   = sum(_intensities) / len(_intensities)
+            _max   = max(_intensities)
+            _min   = min(_intensities)
+            if _max - _min >= 20:
+                _win = min(4, len(hourly_data))
+                _best_idx = 0
+                _best_avg = float("inf")
+                for _i in range(len(hourly_data) - _win + 1):
+                    _w = sum(_intensities[_i:_i+_win]) / _win
+                    if _w < _best_avg:
+                        _best_avg = _w
+                        _best_idx = _i
+                _savings_pct = round((_avg - _best_avg) / _avg * 100, 1)
+                if _savings_pct >= 5:
+                    _bw       = hourly_data[_best_idx:_best_idx+_win]
+                    _start_hr = _bw[0]["hour"]
+                    _end_hr   = (_bw[-1]["hour"] + 1) % 24
+                    _range    = f"{_start_hr:02d}:00–{_end_hr:02d}:00 UTC"
+                    _labels   = {"scheduled": "scheduled jobs", "ci_build": "CI/CD pipeline runs", "on_demand": "batch workloads"}
+                    _label    = _labels.get(workload_pattern, "batch jobs")
+                    recommendations.append({
+                        "type":                     "time_shifting",
+                        "priority":                 "high" if _savings_pct > 20 else "medium",
+                        "title":                    f"Shift {_label} to {_range}",
+                        "carbon_reduction_percent":  _savings_pct,
+                        "carbon_reduction_gco2e":   round(current_carbon * _savings_pct / 100, 2),
+                        "notes": (
+                            f"Grid is {_savings_pct}% cleaner during {_range} "
+                            f"({round(_best_avg)} vs {round(_avg)} gCO₂/kWh avg). "
+                            f"Schedule {_label} in this window to cut emissions without changing infrastructure."
+                        ),
+                        "workload_pattern":          workload_pattern,
+                        "best_window_start_hour":    _start_hr,
+                        "best_window_end_hour":      _end_hr,
+                        "best_window_intensity":     round(_best_avg, 1),
+                        "avg_intensity":             round(_avg, 1),
+                        "hourly_data":               hourly_data,
+                        "eia_respondent":            _eia_respondent,
+                    })
+        else:
+            # No live EIA data — static hint if region has typical_best_hours
+            if region_info and region_info.get("typical_best_hours"):
+                recommendations.append({
+                    "type":                     "time_shifting",
+                    "priority":                 "low",
+                    "title":                    "Schedule during low-carbon hours",
+                    "carbon_reduction_percent":  15,
+                    "workload_pattern":          workload_pattern,
+                    "notes": (
+                        f"Typical best window: {region_info['typical_best_hours']}. "
+                        "Enable EIA data source for real-time grid analysis."
+                    ),
+                })
+
+    # ────────────────────────────────────────────────────────────────────────
+    #  5. CA-CRI REDUNDANCY + TIME-AWARE SCALE-DOWN
+    #  Minimum safe count = max(CA-CRI floor, capacity floor at 70% target).
+    #  Decommission (peak load fits on fewer servers): operational + embodied.
+    #  Scale-down (off-peak only): operational savings during quiet hours.
+    # ────────────────────────────────────────────────────────────────────────
+    _sc5_count    = current_sci.get("server_count", 1)
+    _sc5_workload = current_sci.get("workload_pattern") or workload_pattern
+
+    # VMs only; skip CI/CD build farms (parallelism, not HA failover)
+    if _sc5_count >= 2 and _sc5_workload != "ci_build":
+        _ca_cfg = app_config.get("ca_cri", {})
+
+        def _cp(key, default):
+            v = current_sci.get(f"cacri_{key}")
+            return v if v is not None else _ca_cfg.get(key, default)
+
+        _L0         = float(_cp("L0",                 0.10))
+        _beta       = float(_cp("beta",               0.35))
+        _yps        = float(_cp("years_post_support", 0.0))
+        _impact     = float(_cp("impact",             0.70))
+        _fshare     = float(_cp("failover_share",     0.80))
+        _t_det      = float(_cp("t_detect_min",       10.0))
+        _t_res      = float(_cp("t_restore_min",      30.0))
+        _t_max      = float(_cp("t_max_min",          60.0))
+        _crit       = bool( _cp("mission_critical",   False))
+        _rto        = float(_cp("rto_minutes",        _t_max))
+        _boot       = float(_cp("vm_boot_minutes",    3.0))
+        _warmup_min = int(  _cp("warmup_buffer_min",  15))
+        _age        = float(_cp("server_age_years",   2.0))
+        _pk_s       = _cp("peak_start_hr", None)
+        _pk_e       = _cp("peak_end_hr",   None)
+
+        _has_peak = _pk_s is not None and _pk_e is not None
+        _pk_s_hr  = int(_pk_s) if _has_peak else 8
+        _pk_e_hr  = int(_pk_e) if _has_peak else 17
+
+        _r     = _cacri_r_score(_L0, _beta, _yps, _impact, _fshare,
+                                 _t_det, _t_res, _t_max)
+        _floor = _cacri_min_servers(_crit, _rto, _boot, _r)
+
+        _avg_cpu = float(current_sci.get("cpu_utilization_percent", 50.0))
+
+        if _has_peak:
+            _hcpu = _synthetic_hourly_cpu(_sc5_workload, _pk_s_hr, _pk_e_hr, _avg_cpu)
+            if _pk_e_hr > _pk_s_hr:
+                _pk_cpu = _hcpu[_pk_s_hr:_pk_e_hr]
+                _op_cpu = _hcpu[:_pk_s_hr] + _hcpu[_pk_e_hr:]
+            else:
+                _pk_cpu = _hcpu[_pk_s_hr:] + _hcpu[:_pk_e_hr]
+                _op_cpu = _hcpu[_pk_e_hr:_pk_s_hr]
+            _pk_max = max(_pk_cpu) if _pk_cpu else _avg_cpu
+            _op_max = max(_op_cpu) if _op_cpu else _avg_cpu * 0.15
+        else:
+            _pk_max = _avg_cpu
+            _op_max = _avg_cpu
+
+        _pk_cap = max(_floor, math.ceil(_pk_max * _sc5_count / 70.0))
+        _op_cap = max(_floor, math.ceil(_op_max * _sc5_count / 70.0))
+        _rem_pk = _sc5_count - _pk_cap
+        _rem_op = _sc5_count - _op_cap
+
+        _te_kg, _el_yr, _bv_cat = _get_boavizta_embodied(
+            current_sci.get("server_type", "")
+        )
+        _rem_life = max(0.0, _el_yr - _age)
+
+        if _rem_pk >= 1:
+            _op_yr_g  = (current_carbon / _sc5_count) * _rem_pk * 8760
+            _emb_kg   = _te_kg * (_rem_life / max(_el_yr, 1)) * _rem_pk
+            _total_kg = _op_yr_g / 1000 + _emb_kg
+            _cpct     = round(_rem_pk / _sc5_count * 100, 1)
+            _csave_mo = round(current_cost * (_rem_pk / _sc5_count) * 730, 2) if current_cost else None
+
             recommendations.append({
-                "type": "time_shifting",
-                "priority": "low",
-                "title": "Schedule batch jobs during low-carbon hours",
-                "current_region": current_region,
-                "best_hours": region_info["typical_best_hours"],
-                "carbon_reduction_percent": 15,  # typical estimate
-                "notes": "Grid carbon intensity varies throughout the day",
+                "type":                             "redundancy",
+                "subtype":                          "decommission",
+                "priority":                         "high",
+                "title":                            (
+                    f"Decommission {_rem_pk} redundant "
+                    f"server{'s' if _rem_pk > 1 else ''}"
+                ),
+                "carbon_reduction_percent":         _cpct,
+                "carbon_reduction_gco2e":           round(
+                    (current_carbon / _sc5_count) * _rem_pk, 2
+                ),
+                "embodied_carbon_savings_kgco2e":   round(_emb_kg, 1),
+                "total_carbon_savings_kgco2e":      round(_total_kg, 1),
+                "cost_savings_per_month_usd":       _csave_mo,
+                "cost_delta_direction":             "cheaper" if _csave_mo else None,
+                "details": {
+                    "current_server_count":               _sc5_count,
+                    "recommended_server_count":           _pk_cap,
+                    "ca_cri_floor":                       _floor,
+                    "r_score":                            round(_r, 4),
+                    "mission_critical":                   _crit,
+                    "peak_capacity_floor":                _pk_cap,
+                    "operational_carbon_saved_kgco2e_yr": round(_op_yr_g / 1000, 1),
+                    "embodied_carbon_saved_kgco2e":       round(_emb_kg, 1),
+                    "total_carbon_saved_kgco2e":          round(_total_kg, 1),
+                    "server_age_years":                   _age,
+                    "remaining_life_years":               round(_rem_life, 1),
+                    "boavizta_te_kg_co2e_per_server":     _te_kg,
+                    "boavizta_el_years":                  _el_yr,
+                    "boavizta_category":                  _bv_cat,
+                },
+                "notes": (
+                    f"{_rem_pk} server{'s' if _rem_pk > 1 else ''} can be permanently "
+                    f"retired — peak load fits on {_pk_cap}. "
+                    f"CA-CRI floor: {_floor} (R={round(_r, 3)}, "
+                    f"{'mission-critical' if _crit else 'non-critical'}). "
+                    f"Saves {round(_op_yr_g / 1000, 1)} kg operational + "
+                    f"{round(_emb_kg, 1)} kg embodied CO₂e."
+                ),
             })
-    
+
+        elif _rem_op >= 1 and _has_peak:
+            _pk_hrs  = (_pk_e_hr - _pk_s_hr) if _pk_e_hr > _pk_s_hr else (24 - (_pk_s_hr - _pk_e_hr))
+            _op_hrs  = 24 - _pk_hrs
+            _eff_hrs = max(0.0, _op_hrs - _warmup_min / 60.0)
+
+            _op_hr_g  = (current_carbon / _sc5_count) * _rem_op
+            _op_day_g = _op_hr_g * _eff_hrs
+            _cpct     = round(_op_day_g / max(current_carbon * 24, 1) * 100, 1)
+
+            _sd_at  = f"{_pk_e_hr:02d}:00"
+            _su_min = _pk_s_hr * 60 - _warmup_min
+            if _su_min < 0:
+                _su_min += 1440
+            _su_at  = f"{_su_min // 60:02d}:{_su_min % 60:02d}"
+
+            _csave_mo = None
+            if current_cost:
+                _csave_mo = round(current_cost * (_rem_op / _sc5_count) * _eff_hrs * 30, 2)
+
+            recommendations.append({
+                "type":                     "redundancy",
+                "subtype":                  "scale_down",
+                "priority":                 "high" if _cpct > 20 else "medium",
+                "title":                    (
+                    f"Scale down {_sc5_count} → {_op_cap} servers "
+                    f"({_sd_at}–{_su_at})"
+                ),
+                "carbon_reduction_percent": _cpct,
+                "carbon_reduction_gco2e":   round(_op_day_g, 2),
+                "cost_savings_per_month_usd": _csave_mo,
+                "cost_delta_direction":     "cheaper" if _csave_mo else None,
+                "details": {
+                    "current_server_count":    _sc5_count,
+                    "recommended_server_count": _op_cap,
+                    "ca_cri_floor":            _floor,
+                    "r_score":                 round(_r, 4),
+                    "mission_critical":        _crit,
+                    "peak_hours":              f"{_pk_s_hr:02d}:00–{_pk_e_hr:02d}:00",
+                    "off_peak_hours":          f"{_pk_e_hr:02d}:00–{_pk_s_hr:02d}:00",
+                    "scale_down_at":           _sd_at,
+                    "scale_up_at":             _su_at,
+                    "warmup_buffer_minutes":   _warmup_min,
+                    "offpeak_hours_per_day":   round(_eff_hrs, 1),
+                    "vm_boot_minutes":         _boot,
+                },
+                "notes": (
+                    f"Scale to {_op_cap} at {_sd_at}. "
+                    f"CA-CRI floor: {_floor} (R={round(_r, 3)}, {_rto:.0f}-min RTO, "
+                    f"{_boot:.0f}-min VM boot). "
+                    f"Bring {_rem_op} server{'s' if _rem_op > 1 else ''} back online "
+                    f"at {_su_at} ({_warmup_min}-min buffer before {_pk_s_hr:02d}:00 peak)."
+                ),
+            })
+
     # ── sort: best carbon reduction first; cloud_migration already pre-sorted ──
     recommendations.sort(
         key=lambda x: x.get("carbon_reduction_percent") or x.get("carbon_delta_percent", 0),
         reverse=True,
     )
-    
+
     return recommendations
 
 
@@ -1097,7 +1477,7 @@ def get_recommendations(app_name: str):
 
 
 @app.route("/api/sci/custom", methods=["POST"])
-@limiter.limit("20 per minute")
+@limiter.limit(lambda: _RATE_CUSTOM_SCI)
 def custom_sci():
     """
     Calculate SCI for a user-submitted app config (not stored on disk).
@@ -1137,7 +1517,29 @@ def custom_sci():
         net_gbps     = max(0.0, min(float(body.get("network_egress_gbps", 0)), 1_000.0))
         fu_type      = str(body.get("functional_unit_type", "request"))[:60]
         fu_per_hour  = max(1.0, min(float(body.get("functional_unit_per_hour", 1000)), 1_000_000_000.0))
-        grid_source  = str(body.get("grid_source", GRID_PROVIDER))
+        _VALID_GRID_SOURCES = {"eia", "electricitymaps", "watttime", "static"}
+        _gs = str(body.get("grid_source", GRID_PROVIDER))[:30]
+        grid_source = _gs if _gs in _VALID_GRID_SOURCES else GRID_PROVIDER
+
+        # ── CA-CRI redundancy + scale-down inputs ─────────────────────────────
+        _VALID_WORKLOAD_PATTERNS = {"continuous", "burst", "steady-state", "ci_build", "scheduled", "on_demand"}
+        _wp = str(body.get("workload_pattern", "continuous"))[:40]
+        workload_pattern_custom = _wp if _wp in _VALID_WORKLOAD_PATTERNS else "continuous"
+        _mc_raw = body.get("cacri_mission_critical", False)
+        cacri_params: dict = {
+            "cacri_mission_critical":  bool(_mc_raw),
+            "cacri_rto_minutes":       max(1.0,  min(float(body.get("cacri_rto_minutes",        60)),     10080.0)),
+            "cacri_failover_share":    max(0.0,  min(float(body.get("cacri_failover_share",      0.80)),  1.0)),
+            "cacri_vm_boot_minutes":   max(0.5,  min(float(body.get("cacri_vm_boot_minutes",     3.0)),   60.0)),
+            "cacri_server_age_years":  max(0.0,  min(float(body.get("cacri_server_age_years",    2.0)),   20.0)),
+            "cacri_warmup_buffer_min": max(0,    min(int(  body.get("cacri_warmup_buffer_min",   15)),    120)),
+        }
+        _ps = body.get("cacri_peak_start_hr")
+        _pe = body.get("cacri_peak_end_hr")
+        if _ps is not None:
+            cacri_params["cacri_peak_start_hr"] = max(0, min(int(_ps), 23))
+        if _pe is not None:
+            cacri_params["cacri_peak_end_hr"] = max(0, min(int(_pe), 23))
 
         # ── resolve server specs ──────────────────────────────────────────────
         region_info = next((r for r in _regions_cache if r["name"] == region_name), None)
@@ -1242,6 +1644,7 @@ def custom_sci():
             "embodied_carbon_source":      emb_source,
             "timestamp":                   datetime.now(timezone.utc).isoformat(),
         }
+        sci_result.update({"workload_pattern": workload_pattern_custom, **cacri_params})
         recs = generate_optimization_recommendations(app_name, sci_result)
         return jsonify({**sci_result, "recommendations": recs})
 
@@ -1255,7 +1658,7 @@ ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 
 
 @app.route("/api/language-optimize", methods=["POST"])
-@limiter.limit("5 per minute")
+@limiter.limit(lambda: _RATE_LANG_OPT)
 def language_optimize():
     """Proxy to the Language Optimizer service to analyze code for energy efficiency."""
     try:
@@ -1365,7 +1768,7 @@ def grid_providers():
 
 
 @app.route("/api/compare")
-@limiter.limit("10 per minute")
+@limiter.limit(lambda: _RATE_COMPARE)
 def compare_all():
     """
     Full comparison endpoint:
@@ -1456,7 +1859,7 @@ def pricing_status():
 
 
 @app.route("/api/admin/reload-prices", methods=["POST"])
-@limiter.limit("5 per minute")
+@limiter.limit(lambda: _RATE_ADMIN)
 def admin_reload_prices():
     """Force-refresh the price cache. Requires JWT with sub == ADMIN_UUID."""
     if not JWT_SECRET or not ADMIN_UUID:
@@ -1475,7 +1878,7 @@ def admin_reload_prices():
         return jsonify({"error": f"Token error: {exc}"}), 401
 
     try:
-        summary = _pricing.refresh(do_token=DO_API_TOKEN, gcp_key=GCP_BILLING_API_KEY)
+        summary = _pricing.refresh(do_token=DO_API_TOKEN, gcp_key=GCP_BILLING_API_KEY, aws_key=AWS_ACCESS_KEY_ID, aws_secret=AWS_SECRET_ACCESS_KEY)
         return jsonify({"status": "ok", "summary": summary})
     except Exception as exc:
         return jsonify({"error": str(exc)}), 500
@@ -1511,7 +1914,7 @@ _threading.Thread(target=_prewarm_live_caches, daemon=True).start()
 def _prewarm_pricing():
     try:
         print("[startup] pre-warming pricing cache...", flush=True)
-        _pricing.refresh(do_token=DO_API_TOKEN, gcp_key=GCP_BILLING_API_KEY)
+        _pricing.refresh(do_token=DO_API_TOKEN, gcp_key=GCP_BILLING_API_KEY, aws_key=AWS_ACCESS_KEY_ID, aws_secret=AWS_SECRET_ACCESS_KEY)
         print("[startup] pricing cache pre-warm complete", flush=True)
     except Exception as _exc:
         print(f"[startup] pricing cache pre-warm error: {_exc}", flush=True)

@@ -1,5 +1,6 @@
 {
   "app_name": "AzureDevOps",
+  "workload_pattern": "ci_build",
   "description": "Azure DevOps CI/CD pipelines — on-premises build and release agents for all enterprise applications",
   "server_config": {
     "server_type": "vsphere-build-node",

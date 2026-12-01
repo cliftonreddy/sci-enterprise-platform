@@ -71,6 +71,13 @@ class ElectricityMapsProvider(GridIntensityProvider):
 
         return _static(fallback_gco2, em_zone)
 
+    def get_intensity_cached(self, em_zone, watttime_region, fallback_gco2, eia_respondent=None):
+        if em_zone and em_zone in self._cache:
+            result, ts = self._cache[em_zone]
+            if time.time() - ts < _CACHE_TTL:
+                return result
+        return _static(fallback_gco2, em_zone or eia_respondent)
+
     def health_check(self) -> bool:
         if time.time() - self._health_ts < _HEALTH_CHECK_TTL and self._health_ok is not None:
             return self._health_ok
@@ -290,9 +297,27 @@ class EIAGridIntensityProvider(GridIntensityProvider):
             print(f"[eia] API error for {eia_respondent}: {exc}", flush=True)
             return _static(fallback_gco2, eia_respondent)
 
-    def health_check(self) -> bool:
-        if time.time() - self._health_ts < _HEALTH_CHECK_TTL and self._health_ok is not None:
-            return self._health_ok
+    def get_intensity_cached(self, em_zone, watttime_region, fallback_gco2, eia_respondent=None):
+        if eia_respondent and eia_respondent in self._cache:
+            result, ts = self._cache[eia_respondent]
+            if time.time() - ts < self._cache_ttl:
+                return result
+        return _static(fallback_gco2, eia_respondent or em_zone)
+
+    def get_hourly_intensity(self, eia_respondent: str, days: int = 7) -> list[dict]:
+        """Return a typical 24-point hourly profile averaged over the last N days.
+
+        Averaging across multiple days removes single-day anomalies (e.g. a sunny
+        Sunday) and matches the stable pattern shown in the Build Timing chart.
+        Returns 24 dicts — one per UTC hour — sorted 0→23.
+        """
+        if not self._key or not eia_respondent:
+            return []
+        cache_key = f"__h24_{eia_respondent}"
+        if cache_key in self._cache:
+            cached_result, ts = self._cache[cache_key]
+            if time.time() - ts < 3600:
+                return cached_result  # type: ignore[return-value]
         try:
             r = http.get(
                 self._BASE,
@@ -300,18 +325,66 @@ class EIAGridIntensityProvider(GridIntensityProvider):
                     "api_key":              self._key,
                     "frequency":            "hourly",
                     "data[]":               "value",
-                    "facets[respondent][]": "ERCO",
+                    "facets[respondent][]": eia_respondent,
                     "sort[0][column]":      "period",
                     "sort[0][direction]":   "desc",
-                    "length":               1,
+                    "length":               days * 24 * 15,  # ~10-15 fuel type rows per period
                 },
-                timeout=5,
+                timeout=20,
             )
-            self._health_ok = r.status_code == 200
-        except Exception:
-            self._health_ok = False
-        self._health_ts = time.time()
-        return self._health_ok
+            r.raise_for_status()
+            rows = r.json().get("response", {}).get("data", [])
+            # Group rows by period
+            by_period: dict[str, dict[str, float]] = {}
+            for row in rows:
+                period = row.get("period", "")
+                fuel   = row.get("fueltype", "OTH").upper()
+                try:
+                    val = float(row.get("value") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if period not in by_period:
+                    by_period[period] = {}
+                by_period[period][fuel] = by_period[period].get(fuel, 0) + val
+            # Compute per-hour-of-day averages across all days
+            by_hour: dict[int, list[float]] = {}
+            for period, gen in by_period.items():
+                total = sum(gen.values())
+                if total <= 0:
+                    continue
+                weighted = sum(
+                    mwh * self._EMISSION_FACTORS.get(fuel, self._EMISSION_FACTORS["OTH"])
+                    for fuel, mwh in gen.items()
+                )
+                try:
+                    hour = int(period.split("T")[1])
+                except (IndexError, ValueError):
+                    continue
+                by_hour.setdefault(hour, []).append(weighted / total)
+            result: list[dict] = []
+            for hour in range(24):
+                samples = by_hour.get(hour, [])
+                if samples:
+                    result.append({
+                        "hour": hour,
+                        "intensity_gco2_kwh": round(sum(samples) / len(samples), 2),
+                        "period": f"{days}d-avg-{hour:02d}",
+                    })
+            print(
+                f"[eia] hourly profile {eia_respondent}: {len(result)} hours averaged over "
+                f"{len(by_period)} periods from {days}d",
+                flush=True,
+            )
+            self._cache[cache_key] = (result, time.time())  # type: ignore[assignment]
+            return result
+        except Exception as exc:
+            print(f"[eia] hourly error for {eia_respondent}: {exc}", flush=True)
+            return []
+
+    def health_check(self) -> bool:
+        # EIA is a free API — presence of a key is sufficient to show it in the UI.
+        # Actual failures are handled gracefully in get_intensity via static fallback.
+        return bool(self._key)
 
 
 class StaticFallbackProvider(GridIntensityProvider):

@@ -1,13 +1,14 @@
 import { useState, useEffect, useRef } from 'react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, Legend } from 'recharts';
+import { Zap, RefreshCw, X, Upload, Download, FileText, Pencil, TriangleAlert, Settings2, Clock, TrendingDown, Cloud, Lightbulb, Plus, MapPin, Smartphone, Car, TreePine, Home } from 'lucide-react';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // DESIGN TOKENS - corporate enterprise theme
 // ══════════════════════════════════════════════════════════════════════════════
 const T = {
-  bg: '#0a1628', surf: '#112240', surf2: '#1a2f4a', border: '#2a4365',
-  text: '#e2e8f0', dim: '#718096', blue: '#4299e1', green: '#48bb78',
-  amber: '#ed8936', red: '#f56565', purple: '#9f7aea',
+  bg: '#0e1018', surf: '#161b27', surf2: '#1d2235', border: '#252d3d',
+  text: '#e8e6f0', dim: '#8f8da8', blue: '#4299e1', green: '#52b788',
+  amber: '#ed8936', red: '#f56565', purple: '#b48af7',
 };
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -22,6 +23,36 @@ const EPA = {
   kWh_per_home_year:            7_200,  // average US home
   kWh_per_home_hour:        7_200 / 8_760,
 };
+
+function SparkLine({ hourlyData, bestStartHour, bestEndHour }) {
+  if (!hourlyData || hourlyData.length < 2) return null;
+  const vals = hourlyData.map(d => d.intensity_gco2_kwh);
+  const hours = hourlyData.map(d => d.hour);
+  const minV = Math.min(...vals), maxV = Math.max(...vals);
+  const range = maxV - minV || 1;
+  const W = 288, H = 52, PX = 10, PY = 6;
+  const cx = i => PX + (i / (vals.length - 1)) * (W - 2 * PX);
+  const cy = v => PY + (1 - (v - minV) / range) * (H - 2 * PY);
+  const pts = vals.map((v, i) => `${cx(i).toFixed(1)},${cy(v).toFixed(1)}`).join(' ');
+  // Best window shading — map hour values to indices
+  const startIdx = hourlyData.findIndex(d => d.hour === bestStartHour);
+  const endIdx   = hourlyData.findIndex(d => d.hour === bestEndHour);
+  const shadeX1  = startIdx >= 0 ? cx(startIdx) : cx(0);
+  const shadeX2  = endIdx   >= 0 ? cx(endIdx)   : cx(vals.length - 1);
+  // Hour tick labels
+  const tickHours = [0, 6, 12, 18];
+  return (
+    <svg width={W} height={H + 14} style={{ display:'block', overflow:'visible' }}>
+      <rect x={shadeX1} y={PY} width={Math.max(0, shadeX2 - shadeX1)} height={H - 2*PY} fill="#4ade8028" rx={3}/>
+      <polyline points={pts} fill="none" stroke="#4ade80" strokeWidth={1.5} strokeLinejoin="round"/>
+      {tickHours.map(hr => {
+        const idx = hours.indexOf(hr);
+        if (idx < 0) return null;
+        return <text key={hr} x={cx(idx)} y={H + 12} textAnchor="middle" fontSize={9} fill="#64748b">{hr}:00</text>;
+      })}
+    </svg>
+  );
+}
 
 function carbonEquivalent(gCO2) {
   if (gCO2 <= 0) return null;
@@ -42,6 +73,18 @@ function energyEquivalent(kWh) {
   if (hours >= 1)
     return `≈ powers a home for ${hours.toFixed(1)} hours`;
   return `≈ powers a home for ${(hours * 60).toFixed(0)} minutes`;
+}
+
+function carbonEquivalentIcon(gCO2, size=12) {
+  if (gCO2 <= 0) return null;
+  if (gCO2 >= EPA.gCO2_per_car_year)  return <Car       size={size} style={{verticalAlign:'middle',marginRight:4}}/>;
+  if (gCO2 >= EPA.gCO2_per_tree_year) return <TreePine  size={size} style={{verticalAlign:'middle',marginRight:4}}/>;
+  if (gCO2 >= EPA.gCO2_per_mile_driven) return <Car     size={size} style={{verticalAlign:'middle',marginRight:4}}/>;
+  return                                       <Smartphone size={size} style={{verticalAlign:'middle',marginRight:4}}/>;
+}
+
+function energyEquivalentIcon(size=13) {
+  return <Home size={size} style={{verticalAlign:'middle',marginRight:4}}/>;
 }
 
 const LOADING_STEPS = [
@@ -108,9 +151,10 @@ function LoadingGlobe() {
 }
 
 const CSS = `
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono&display=swap');
 *{box-sizing:border-box;margin:0;padding:0}
-body{background:${T.bg};color:${T.text};font-family:Inter,sans-serif;font-size:14px;line-height:1.6;min-height:100vh}
+html{overflow-x:hidden}
+body{background-color:${T.bg};background-image:radial-gradient(ellipse 900px 600px at 50% 0%,rgba(82,183,136,0.08) 0%,transparent 68%),radial-gradient(rgba(255,255,255,0.032) 1px,transparent 1px);background-size:100% 100%,30px 30px;color:${T.text};font-family:'DM Sans',sans-serif;font-size:14px;line-height:1.6;min-height:100vh;overflow-x:hidden;-webkit-font-smoothing:antialiased}
 button{font-family:inherit;cursor:pointer;border:none;border-radius:6px;padding:8px 16px;font-weight:600;transition:all .2s}
 button:disabled{opacity:.5;cursor:not-allowed}
 .btn-primary{background:linear-gradient(135deg,${T.blue},#2c5282);color:#fff}
@@ -118,20 +162,27 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .btn-secondary{background:${T.surf2};color:${T.text};border:1px solid ${T.border}}
 .btn-secondary:hover:not(:disabled){background:${T.surf}}
 
-.header{padding:14px 24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
-.header-brand{display:flex;align-items:center;gap:12px;min-width:0}
-.header-controls{display:flex;gap:8px;align-items:center;flex-shrink:0;flex-wrap:wrap}
+.header{padding:14px 24px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;background:rgba(14,16,24,0.82)!important;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
+.header-brand{display:flex;align-items:center;gap:12px;min-width:0;flex:1}
+.header-subtitle{font-size:11px;color:${T.dim};margin-left:8px;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.header-controls{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.header-controls select{max-width:160px}
 .main-content{padding:20px;max-width:1600px;margin:0 auto}
 .detail-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(350px,1fr));gap:20px;margin-bottom:20px}
 .metrics-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .ado-summary{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:20px}
 
 @media(max-width:768px){
-  .header{padding:10px 12px}
+  .header{padding:10px 12px;gap:6px}
   .header-badge-hide{display:none}
+  .header-subtitle{display:none}
   .main-content{padding:12px}
   .detail-grid{grid-template-columns:1fr}
   .ado-summary{grid-template-columns:1fr 1fr}
+}
+@media(max-width:600px){
+  .header-controls select{max-width:110px;font-size:12px}
+  .header-refresh{display:none}
 }
 @media(max-width:480px){
   .header-controls button{padding:6px 10px;font-size:12px}
@@ -351,6 +402,15 @@ export default function App() {
     memory_utilization_percent: 50, network_egress_gbps: 0,
     functional_unit_type: 'request', functional_unit_per_hour: 1000,
     vcpus: 8, memory_gb: 32, cpu_tdp_watts: 200, pue: 1.5,
+    workload_pattern: 'continuous',
+    cacri_mission_critical: false,
+    cacri_rto_minutes: 60,
+    cacri_failover_share: 0.80,
+    cacri_vm_boot_minutes: 3,
+    cacri_server_age_years: 2,
+    cacri_warmup_buffer_min: 15,
+    cacri_peak_start_hr: '',
+    cacri_peak_end_hr: '',
   });
   const [formLoading, setFormLoading] = useState(false);
   const [formError, setFormError]     = useState(null);
@@ -396,7 +456,7 @@ export default function App() {
     try {
       const params = new URLSearchParams();
       if (live) params.set('live', 'true');
-      if (grid && grid !== 'static') params.set('grid', grid);
+      params.set('grid', grid || 'static');
       const url = params.toString() ? `/api/compare?${params}` : '/api/compare';
       console.log('Fetching data from', url);
       const r = await fetch(url);
@@ -506,6 +566,15 @@ export default function App() {
         network_egress_gbps:        Number(form.network_egress_gbps),
         functional_unit_type:       form.functional_unit_type,
         functional_unit_per_hour:   Number(form.functional_unit_per_hour),
+        workload_pattern:           form.workload_pattern,
+        cacri_mission_critical:    form.cacri_mission_critical,
+        cacri_rto_minutes:         Number(form.cacri_rto_minutes),
+        cacri_failover_share:      Number(form.cacri_failover_share),
+        cacri_vm_boot_minutes:     Number(form.cacri_vm_boot_minutes),
+        cacri_server_age_years:    Number(form.cacri_server_age_years),
+        cacri_warmup_buffer_min:   Number(form.cacri_warmup_buffer_min),
+        ...(form.cacri_peak_start_hr !== '' && { cacri_peak_start_hr: Number(form.cacri_peak_start_hr) }),
+        ...(form.cacri_peak_end_hr   !== '' && { cacri_peak_end_hr:   Number(form.cacri_peak_end_hr)   }),
       };
       if (isOnPrem) {
         body.inline_specs = {
@@ -716,7 +785,7 @@ export default function App() {
         <div style={{ display:'flex', alignItems:'center', justifyContent:'center', minHeight:'100vh', padding:20 }}>
           <Card title="Error Loading Data" style={{ maxWidth:600 }}>
             <div style={{ color:T.red, marginBottom:16, fontSize:16 }}>
-              ⚠️ {error}
+              <TriangleAlert size={16} style={{verticalAlign:'middle',marginRight:6}}/>{error}
             </div>
             <div style={{ color:T.dim, fontSize:13, marginBottom:16, fontFamily:'JetBrains Mono,monospace' }}>
               <p>Possible causes:</p>
@@ -773,12 +842,22 @@ export default function App() {
       {/* HEADER */}
       <div className="header" style={{ background:T.surf, borderBottom:`1px solid ${T.border}`, position:'sticky', top:0, zIndex:10 }}>
         <div className="header-brand">
-          <span style={{ fontSize:20 }}>🌍</span>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke={T.green} strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <line x1="2" y1="7" x2="22" y2="7"/>
+            <circle cx="12" cy="7" r="1.4" fill={T.green} stroke="none"/>
+            <line x1="4.5" y1="7" x2="3" y2="15"/>
+            <line x1="4.5" y1="7" x2="6" y2="15"/>
+            <path d="M1.5 15 Q4.5 19.5 7.5 15"/>
+            <line x1="19.5" y1="7" x2="18" y2="15"/>
+            <line x1="19.5" y1="7" x2="21" y2="15"/>
+            <path d="M16.5 15 Q19.5 19.5 22.5 15"/>
+            <line x1="12" y1="8.4" x2="12" y2="21"/>
+            <line x1="9" y1="21" x2="15" y2="21"/>
+          </svg>
           <div>
-            <span style={{ fontWeight:700, fontSize:20 }}>Fair<span style={{ color:T.green }}>Score</span></span>
-            <span style={{ fontSize:11, color:T.dim, marginLeft:8, textTransform:'uppercase', letterSpacing:'0.04em' }}>Enterprise SCI Platform</span>
+            <span style={{ fontWeight:600, fontSize:20, letterSpacing:'-0.4px', background:'linear-gradient(90deg,#e8e6f0 20%,rgba(82,183,136,0.72) 100%)', WebkitBackgroundClip:'text', WebkitTextFillColor:'transparent', backgroundClip:'text' }}>FairScore</span><span style={{ color:T.green, fontWeight:600, fontSize:20 }}>.app</span>
+            <span className="header-subtitle">Enterprise SCI Platform</span>
           </div>
-          <span className="header-badge-hide"><Badge color={T.purple}>Multi-App Comparison</Badge></span>
         </div>
         <div className="header-controls">
           <button
@@ -786,9 +865,9 @@ export default function App() {
             onClick={() => setLiveMode(v => !v)}
             title={liveMode ? 'Using live Prometheus metrics' : 'Using static config values'}
           >
-            {liveMode ? '⚡ Live Metrics ON' : '⚡ Live Metrics OFF'}
+            <Zap size={13} style={{verticalAlign:'middle',marginRight:4}}/>{liveMode ? 'Live Metrics ON' : 'Live Metrics OFF'}
           </button>
-          {availableGridProviders.length > 1 && (
+          {availableGridProviders.length > 0 && (
             <select
               value={gridProvider}
               onChange={e => setGridProvider(e.target.value)}
@@ -809,10 +888,10 @@ export default function App() {
             </select>
           )}
           <button className="btn-primary" onClick={() => { setPanelOpen(true); setPanelDirty(false); }}>
-            + Add Your App
+            <Plus size={14} style={{verticalAlign:'middle',marginRight:4}}/>Add Your App
           </button>
-          <button className="btn-secondary" onClick={() => fetchData(liveMode, gridProvider)}>
-            ↻ Refresh
+          <button className="btn-secondary header-refresh" onClick={() => fetchData(liveMode, gridProvider)}>
+            <RefreshCw size={13} style={{verticalAlign:'middle',marginRight:4}}/>Refresh
           </button>
         </div>
       </div>
@@ -856,7 +935,7 @@ export default function App() {
                             onClick={e => { e.stopPropagation(); removeCustomApp(app.app_name); }}
                             style={{ position:'absolute', top:8, right:8, background:T.red+'33', border:'none', borderRadius:4, color:T.red, fontSize:12, padding:'2px 6px', cursor:'pointer', lineHeight:1 }}
                             title="Remove custom app"
-                          >✕</button>
+                          ><X size={14}/></button>
                         )}
                         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'start', marginBottom:12 }}>
                           <div style={{ fontWeight:600, fontSize:16, paddingRight: app.is_custom ? 24 : 0 }}>{app.app_name}</div>
@@ -865,12 +944,12 @@ export default function App() {
                             <Badge color={app.is_custom ? T.purple : (
                               ['prometheus-live','digitalocean-live','azure-devops-live','cloudflare-live','google-analytics-live'].some(s => [app.metrics_source, app.functional_unit_source].includes(s)) ? T.green : T.dim
                             )}>
-                              {app.is_custom ? '✏️ custom' : (
-                                ['prometheus-live','digitalocean-live','azure-devops-live','cloudflare-live','google-analytics-live'].some(s => [app.metrics_source, app.functional_unit_source].includes(s)) ? '⚡ live metrics' : '📄 static metrics'
+                              {app.is_custom ? <><Pencil size={10} style={{verticalAlign:'middle',marginRight:3}}/>custom</> : (
+                                ['prometheus-live','digitalocean-live','azure-devops-live','cloudflare-live','google-analytics-live'].some(s => [app.metrics_source, app.functional_unit_source].includes(s)) ? <><Zap size={10} style={{verticalAlign:'middle',marginRight:3}}/>live metrics</> : <><FileText size={10} style={{verticalAlign:'middle',marginRight:3}}/>static metrics</>
                               )}
                             </Badge>
                             {app.grid_source && app.grid_source !== 'static-fallback' && (
-                              <Badge color={T.blue}>{app.grid_source.startsWith('eia') ? '⚡ eia grid' : `⚡ ${app.grid_source}`}</Badge>
+                              <Badge color={T.blue}><Zap size={10} style={{verticalAlign:'middle',marginRight:3}}/>{app.grid_source.startsWith('eia') ? 'eia grid' : app.grid_source}</Badge>
                             )}
                           </div>
                         </div>
@@ -885,11 +964,11 @@ export default function App() {
                           <div><span style={{ color:T.dim }}>Mem:</span> <strong>{fmt(app.memory_utilization_percent, 1)}</strong>%</div>
                         </div>
                         {carbonEquivalent(app.carbon_gco2e) && (
-                          <div style={{ marginTop:10, fontSize:11, color:T.dim, fontStyle:'italic' }}>🌍 {carbonEquivalent(app.carbon_gco2e)}</div>
+                          <div style={{ marginTop:10, fontSize:11, color:T.dim, fontStyle:'italic' }}>{carbonEquivalentIcon(app.carbon_gco2e,11)}{carbonEquivalent(app.carbon_gco2e)}</div>
                         )}
                         {item.recommendations?.length > 0 && (
                           <div style={{ marginTop:8, padding:'6px 10px', background:T.amber+'18', border:`1px solid ${T.amber}40`, borderRadius:4, fontSize:11, color:T.amber, display:'flex', alignItems:'center', gap:6 }}>
-                            💡 {item.recommendations.length} optimization{item.recommendations.length>1?'s':''} available
+                            <Lightbulb size={12} style={{verticalAlign:'middle',marginRight:5}}/>{item.recommendations.length} optimization{item.recommendations.length>1?'s':''} available
                           </div>
                         )}
                       </div>
@@ -928,7 +1007,7 @@ export default function App() {
                 </div>
                 {carbonEquivalent(selectedApp.carbon_gco2e) && (
                   <div style={{ marginTop:12, padding:'8px 12px', background:T.green+'12', border:`1px solid ${T.green}30`, borderRadius:6, fontSize:12, color:T.green }}>
-                    🌍 {carbonEquivalent(selectedApp.carbon_gco2e)} <span style={{ color:T.dim }}>(per hour)</span>
+                    {carbonEquivalentIcon(selectedApp.carbon_gco2e,13)}{carbonEquivalent(selectedApp.carbon_gco2e)} <span style={{ color:T.dim }}>(per hour)</span>
                   </div>
                 )}
               </Card>
@@ -943,7 +1022,7 @@ export default function App() {
                 </div>
                 {energyEquivalent(selectedApp.total_energy_kwh) && (
                   <div style={{ marginTop:12, padding:'8px 12px', background:T.amber+'12', border:`1px solid ${T.amber}30`, borderRadius:6, fontSize:12, color:T.amber }}>
-                    ⚡ {energyEquivalent(selectedApp.total_energy_kwh)} <span style={{ color:T.dim }}>(per hour)</span>
+                    {energyEquivalentIcon(13)}{energyEquivalent(selectedApp.total_energy_kwh)} <span style={{ color:T.dim }}>(per hour)</span>
                   </div>
                 )}
                 {selectedApp.cost_usd && (
@@ -965,7 +1044,7 @@ export default function App() {
                 )}
                 {!adoLoading && adoError && (
                   <div style={{ color:T.amber, fontSize:13 }}>
-                    <strong style={{ display:'block', marginBottom:4 }}>⚠ ADO unavailable</strong>
+                    <strong style={{ display:'block', marginBottom:4 }}><TriangleAlert size={13} style={{verticalAlign:'middle',marginRight:5}}/>ADO unavailable</strong>
                     {adoError}
                   </div>
                 )}
@@ -1118,7 +1197,7 @@ export default function App() {
                                   return (
                                     <tr key={i} style={{ borderBottom:`1px solid ${T.border}22`, background: i%2===0?'transparent':T.bg+'88' }}>
                                       <td style={{ padding:'4px 8px', fontWeight:500, maxWidth:180, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
-                                        {peakCarbon && <span title={`Peak builds at ${peakHour}:00 UTC (high carbon hour)`} style={{ color:T.amber, marginRight:4 }}>⚠</span>}
+                                        {peakCarbon && <TriangleAlert size={11} title={`Peak builds at ${peakHour}:00 UTC (high carbon hour)`} style={{ color:T.amber, marginRight:4, verticalAlign:'middle' }}/>}
                                         {rowProject}
                                       </td>
                                       <td style={{ padding:'4px 8px', color:T.dim, whiteSpace:'nowrap' }}>{rowOrg}</td>
@@ -1163,7 +1242,7 @@ export default function App() {
                 {/* Summary callout */}
                 {(() => {
                   const totalCarbon = recommendations.reduce((s, r) => s + (r.carbon_reduction_gco2e || 0), 0);
-                  const totalMonthlySaved = recommendations.reduce((s, r) => s + (r.cost_savings_per_month_usd || 0), 0);
+                  const totalMonthlySaved = recommendations.reduce((s, r) => s + (r.cost_savings_per_month_usd > 0 ? r.cost_savings_per_month_usd : 0), 0);
                   if (totalCarbon <= 0 && totalMonthlySaved <= 0) return null;
                   const fmtMoney = n => n >= 1000 ? `$${(n/1000).toFixed(1)}k` : `$${Number(n).toFixed(0)}`;
                   return (
@@ -1195,7 +1274,7 @@ export default function App() {
 
                 <div style={{ display:'flex', flexDirection:'column', gap:12 }}>
                   {recommendations.map((rec, i) => {
-                    const icons = { region_relocation:'🌍', server_rightsizing:'⚙️', time_shifting:'⏰', replica_scaledown:'📉', cloud_migration:'☁️' };
+                    const icons = { region_relocation:<MapPin size={14}/>, server_rightsizing:<Settings2 size={14}/>, time_shifting:<Clock size={14}/>, replica_scaledown:<TrendingDown size={14}/>, cloud_migration:<Cloud size={14}/> };
                     const priorityColors = { high:T.red, medium:T.amber, low:T.blue };
                     const fmtMoney = n => n >= 1000 ? `$${(n/1000).toFixed(1)}k` : `$${Number(n).toFixed(0)}`;
                     return (
@@ -1225,33 +1304,54 @@ export default function App() {
                             {(rec.carbon_reduction_gco2e || rec.carbon_delta_gco2e) && (
                               <div style={{ flex:1, background:T.bg, borderRadius:6, padding:12 }}>
                                 <div style={{ fontSize:11, color:T.dim, marginBottom:4 }}>
-                                  {rec.carbon_delta_gco2e < 0 ? 'Carbon Added' : 'Saved'}
+                                  {rec.type === 'redundancy' && rec.subtype === 'scale_down'
+                                    ? 'Carbon Saved /day'
+                                    : rec.carbon_delta_gco2e < 0 ? 'Carbon Added /hr' : 'Carbon Saved /hr'}
                                 </div>
                                 <div style={{ fontSize:20, fontWeight:700, color: (rec.carbon_delta_gco2e < 0) ? T.amber : T.green }}>
                                   {fmtLarge(Math.abs(rec.carbon_reduction_gco2e || rec.carbon_delta_gco2e))} gCO₂eq
                                 </div>
                               </div>
                             )}
-                            {rec.cost_savings_per_month_usd && (
-                              <div style={{ flex:1, background:T.bg, borderRadius:6, padding:12 }}>
-                                <div style={{ fontSize:11, color:T.dim, marginBottom:4 }}>Cost Saved</div>
-                                <div style={{ fontSize:18, fontWeight:700, color:T.green }}>
-                                  {fmtMoney(rec.cost_savings_per_month_usd)}/mo
-                                </div>
-                                {rec.cost_savings_per_year_usd && (
-                                  <div style={{ fontSize:11, color:T.dim, marginTop:2 }}>
-                                    {fmtMoney(rec.cost_savings_per_year_usd)}/yr
+                            {rec.cost_delta_direction && rec.cost_delta_direction !== 'same'
+                              ? (
+                                <div style={{ flex:1, background:T.bg, borderRadius:6, padding:12 }}>
+                                  <div style={{ fontSize:11, color:T.dim, marginBottom:4 }}>
+                                    {rec.cost_delta_direction === 'cheaper' ? 'Cost Saved' : 'Cost Impact'}
                                   </div>
-                                )}
-                              </div>
-                            )}
+                                  <div style={{ fontSize:18, fontWeight:700, color: rec.cost_delta_direction === 'cheaper' ? T.green : T.amber }}>
+                                    {rec.cost_delta_direction === 'cheaper'
+                                      ? `${fmtMoney(rec.cost_savings_per_month_usd)}/mo`
+                                      : `+${fmtMoney(-rec.cost_savings_per_month_usd)}/mo`}
+                                  </div>
+                                  <div style={{ fontSize:11, color:T.dim, marginTop:2 }}>
+                                    {rec.cost_delta_direction === 'cheaper'
+                                      ? `${fmtMoney(rec.cost_savings_per_year_usd)}/yr`
+                                      : `+${fmtMoney(-rec.cost_savings_per_year_usd)}/yr`}
+                                  </div>
+                                </div>
+                              )
+                              : rec.cost_savings_per_month_usd > 0 && (
+                                <div style={{ flex:1, background:T.bg, borderRadius:6, padding:12 }}>
+                                  <div style={{ fontSize:11, color:T.dim, marginBottom:4 }}>Cost Saved</div>
+                                  <div style={{ fontSize:18, fontWeight:700, color:T.green }}>
+                                    {fmtMoney(rec.cost_savings_per_month_usd)}/mo
+                                  </div>
+                                  {rec.cost_savings_per_year_usd && (
+                                    <div style={{ fontSize:11, color:T.dim, marginTop:2 }}>
+                                      {fmtMoney(rec.cost_savings_per_year_usd)}/yr
+                                    </div>
+                                  )}
+                                </div>
+                              )
+                            }
                             {rec.type === 'cloud_migration' && rec.monthly_cost_usd && (
                               <div style={{ flex:1, background:T.bg, borderRadius:6, padding:12 }}>
-                                <div style={{ fontSize:11, color:T.dim, marginBottom:4 }}>Est. Cloud Cost</div>
+                                <div style={{ fontSize:11, color:T.dim, marginBottom:4 }}>Est. Monthly Cloud Bill</div>
                                 <div style={{ fontSize:18, fontWeight:700, color:T.blue }}>
                                   {fmtMoney(rec.monthly_cost_usd)}/mo
                                 </div>
-                                <div style={{ fontSize:11, color:T.dim, marginTop:2 }}>OpEx vs CapEx</div>
+                                <div style={{ fontSize:11, color:T.dim, marginTop:2 }}>Total cost — OpEx vs on-prem CapEx</div>
                               </div>
                             )}
                           </div>
@@ -1265,6 +1365,15 @@ export default function App() {
                             <div><strong>Recommended:</strong> <span style={{ color:T.green }}>{rec.recommended_region}</span></div>
                             <div><strong>Grid Intensity:</strong> {rec.new_grid_intensity} gCO₂/kWh</div>
                             <div><strong>Renewables:</strong> {rec.renewable_percent}%</div>
+                            {rec.cost_delta_direction === 'cheaper' && (
+                              <div><strong>Saves:</strong> <span style={{ color:T.green }}>{fmtMoney(rec.cost_savings_per_month_usd)}/mo ({fmtMoney(rec.cost_savings_per_year_usd)}/yr)</span></div>
+                            )}
+                            {rec.cost_delta_direction === 'more_expensive' && (
+                              <div><strong>Extra Cost:</strong> <span style={{ color:T.amber }}>+{fmtMoney(-rec.cost_savings_per_month_usd)}/mo (+{fmtMoney(-rec.cost_savings_per_year_usd)}/yr)</span></div>
+                            )}
+                            {rec.cost_delta_direction === 'same' && (
+                              <div><strong>Cost:</strong> <span style={{ color:T.dim }}>No change</span></div>
+                            )}
                           </div>
                         )}
 
@@ -1291,8 +1400,25 @@ export default function App() {
                         )}
 
                         {rec.type === 'time_shifting' && (
-                          <div style={{ fontSize:12 }}>
-                            <strong>Best Hours:</strong> <span style={{ color:T.green }}>{rec.best_hours}</span>
+                          <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
+                            {rec.hourly_data && (
+                              <div>
+                                <div style={{ fontSize:11, color:T.dim, marginBottom:6 }}>
+                                  7-day avg grid intensity by hour — green = best 4-hour window ({rec.eia_respondent}, UTC)
+                                </div>
+                                <SparkLine
+                                  hourlyData={rec.hourly_data}
+                                  bestStartHour={rec.best_window_start_hour}
+                                  bestEndHour={rec.best_window_end_hour}
+                                />
+                              </div>
+                            )}
+                            <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8, fontSize:12 }}>
+                              <div><strong>Best window:</strong> <span style={{ color:T.green }}>{rec.best_window_start_hour !== undefined ? `${String(rec.best_window_start_hour).padStart(2,'0')}:00–${String(rec.best_window_end_hour).padStart(2,'0')}:00 UTC` : '—'}</span></div>
+                              <div><strong>Workload type:</strong> {rec.workload_pattern?.replace('_', ' ')}</div>
+                              {rec.best_window_intensity && <div><strong>Window avg:</strong> {rec.best_window_intensity} gCO₂/kWh</div>}
+                              {rec.avg_intensity && <div><strong>Daily avg:</strong> {rec.avg_intensity} gCO₂/kWh</div>}
+                            </div>
                           </div>
                         )}
 
@@ -1302,6 +1428,125 @@ export default function App() {
                             <div><strong>Target:</strong> <span style={{ color:T.green }}>{rec.recommended_server} @ {rec.recommended_region}</span></div>
                             <div><strong>PUE:</strong> <span style={{ color:T.amber }}>{rec.pue_current}</span> → <span style={{ color:T.green }}>{rec.pue_cloud}</span> <span style={{ color:T.green }}>(-{rec.pue_saving_percent}%)</span></div>
                             <div><strong>Grid:</strong> {rec.grid_intensity_gco2_kwh} gCO₂/kWh ({rec.renewable_percent}% renewable)</div>
+                          </div>
+                        )}
+
+                        {rec.type === 'redundancy' && (
+                          <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
+
+                            {/* Decommission: 3-column carbon breakdown */}
+                            {rec.subtype === 'decommission' && (
+                              <div style={{ display:'flex', gap:8 }}>
+                                <div style={{ flex:1, background:T.bg, borderRadius:6, padding:12 }}>
+                                  <div style={{ fontSize:11, color:T.dim, marginBottom:4 }}
+                                       title="CO₂ saved from electricity your servers would have used each year — like turning off lights you are not using">
+                                    Operational /yr ℹ
+                                  </div>
+                                  <div style={{ fontSize:17, fontWeight:700, color:T.green }}>
+                                    {fmt(rec.details?.operational_carbon_saved_kgco2e_yr, 1)} kg
+                                  </div>
+                                  <div style={{ fontSize:10, color:T.dim, marginTop:2 }}>CO₂eq · electricity</div>
+                                </div>
+                                <div style={{ flex:1, background:T.bg, borderRadius:6, padding:12 }}>
+                                  <div style={{ fontSize:11, color:T.dim, marginBottom:4 }}
+                                       title="Every server took energy and materials to build. Retiring hardware you do not need avoids the remaining manufacturing debt — like recycling before the lease runs out">
+                                    Embodied ℹ
+                                  </div>
+                                  <div style={{ fontSize:17, fontWeight:700, color:T.green }}>
+                                    {fmt(rec.embodied_carbon_savings_kgco2e, 1)} kg
+                                  </div>
+                                  <div style={{ fontSize:10, color:T.dim, marginTop:2 }}>CO₂eq · manufacturing</div>
+                                </div>
+                                <div style={{ flex:1, background:T.bg, borderRadius:6, padding:12, border:`1px solid ${T.green}44` }}>
+                                  <div style={{ fontSize:11, color:T.dim, marginBottom:4 }}
+                                       title="The full picture — both electricity savings and manufacturing savings added together for the first year">
+                                    Total (yr 1) ℹ
+                                  </div>
+                                  <div style={{ fontSize:19, fontWeight:700, color:T.green }}>
+                                    {fmt(rec.total_carbon_savings_kgco2e, 1)} kg
+                                  </div>
+                                  <div style={{ fontSize:10, color:T.dim, marginTop:2 }}>CO₂eq · combined</div>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Scale-down: timeline bar */}
+                            {rec.subtype === 'scale_down' && rec.details && (
+                              <div style={{ display:'flex', gap:8, alignItems:'center', fontSize:12 }}>
+                                <div style={{ background:T.bg, borderRadius:6, padding:'6px 12px', textAlign:'center' }}>
+                                  <div style={{ fontSize:10, color:T.dim }}>Scale down</div>
+                                  <div style={{ fontWeight:700, color:T.amber }}>{rec.details.scale_down_at}</div>
+                                </div>
+                                <div style={{ flex:1, height:3, background:`linear-gradient(to right, ${T.amber}, ${T.green})`, borderRadius:2 }}/>
+                                <div style={{ background:T.bg, borderRadius:6, padding:'6px 12px', textAlign:'center' }}>
+                                  <div style={{ fontSize:10, color:T.dim }}>Scale up</div>
+                                  <div style={{ fontWeight:700, color:T.green }}>{rec.details.scale_up_at}</div>
+                                </div>
+                                <div style={{ background:T.bg, borderRadius:6, padding:'6px 12px', textAlign:'center' }}
+                                     title="How early servers come back online before the busy period starts, so they are ready when users arrive">
+                                  <div style={{ fontSize:10, color:T.dim }}>Warm-up ℹ</div>
+                                  <div style={{ fontWeight:700 }}>{rec.details.warmup_buffer_minutes} min</div>
+                                </div>
+                                <div style={{ background:T.bg, borderRadius:6, padding:'6px 12px', textAlign:'center' }}
+                                     title="How many hours per day the smaller fleet runs — that is when you save carbon and cost">
+                                  <div style={{ fontSize:10, color:T.dim }}>Off-peak ℹ</div>
+                                  <div style={{ fontWeight:700, color:T.green }}>{rec.details.offpeak_hours_per_day} hrs/day</div>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Detail grid — both subtypes */}
+                            <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:8, fontSize:12 }}>
+                              <div title="Current vs recommended number of servers">
+                                <strong>Servers:</strong>{' '}
+                                {rec.details?.current_server_count} →{' '}
+                                <span style={{ color:T.green }}>{rec.details?.recommended_server_count}</span>
+                              </div>
+                              <div title="Safety rating from 0 to 1. Like a bridge strength rating — 1.0 means even if one server fails, your users will not notice anything">
+                                <strong>Resilience (R):</strong>{' '}
+                                <span style={{ color: rec.details?.r_score >= 0.8 ? T.green : rec.details?.r_score >= 0.5 ? T.amber : T.red }}>
+                                  {rec.details?.r_score}
+                                </span>{' ℹ'}
+                              </div>
+                              <div title="The fewest servers you can safely run without risking your app going down during a failure">
+                                <strong>CA-CRI floor:</strong>{' '}
+                                {rec.details?.ca_cri_floor} server{rec.details?.ca_cri_floor !== 1 ? 's' : ''}{' ℹ'}
+                              </div>
+                              <div title="Is this app something the business cannot function without? Affects how many backup servers we keep">
+                                <strong>Mission critical:</strong>{' '}
+                                {rec.details?.mission_critical
+                                  ? <span style={{ color:T.amber }}>Yes</span>
+                                  : <span style={{ color:T.dim }}>No</span>}{' ℹ'}
+                              </div>
+                              {rec.subtype === 'scale_down' && rec.details?.peak_hours && (
+                                <div title="The busiest hours of the day — when the most people are using your app">
+                                  <strong>Peak hours:</strong>{' '}
+                                  <span style={{ color:T.amber }}>{rec.details.peak_hours}</span>{' ℹ'}
+                                </div>
+                              )}
+                              {rec.subtype === 'scale_down' && rec.details?.vm_boot_minutes && (
+                                <div title="How long it takes to turn a server on from scratch — this sets how many backup servers you must keep running at minimum">
+                                  <strong>VM boot time:</strong>{' '}
+                                  {rec.details.vm_boot_minutes} min{' ℹ'}
+                                </div>
+                              )}
+                              {rec.subtype === 'decommission' && rec.details?.server_age_years !== undefined && (
+                                <div title="How old the hardware is — older hardware has less remaining life before it needs replacing, which affects the embodied carbon savings">
+                                  <strong>Hardware age:</strong>{' '}
+                                  {rec.details.server_age_years} yr
+                                  {rec.details.remaining_life_years > 0 &&
+                                    <span style={{ color:T.dim }}> ({rec.details.remaining_life_years} yr left)</span>}{' ℹ'}
+                                </div>
+                              )}
+                              {rec.subtype === 'decommission' && rec.details?.boavizta_te_kg_co2e_per_server && (
+                                <div title="How much CO₂ it took to manufacture each server — from Boavizta hardware lifecycle database">
+                                  <strong>Mfg carbon:</strong>{' '}
+                                  {rec.details.boavizta_te_kg_co2e_per_server} kg CO₂eq
+                                  <span style={{ color:T.dim }}> ({rec.details.boavizta_category})</span>{' ℹ'}
+                                </div>
+                              )}
+                            </div>
+
                           </div>
                         )}
                       </div>
@@ -1372,7 +1617,7 @@ export default function App() {
                 <div>
                   {langOptResult.no_api_key && (
                     <div style={{ background:`${T.amber}18`, border:`1px solid ${T.amber}`, borderRadius:6, padding:12, fontSize:13, color:T.amber, marginBottom:16, display:'flex', alignItems:'center', gap:8 }}>
-                      <span style={{ fontSize:18, flexShrink:0 }}>⚠</span>
+                      <TriangleAlert size={18} style={{ flexShrink:0 }}/>
                       <div>
                         <strong>No AI Subscription</strong> — Tier 1 (rule engine) and Tier 2 (local classifier) results shown.
                         Functions requiring deeper analysis are marked "keep".
@@ -1458,20 +1703,21 @@ export default function App() {
           <div onClick={closePanel} style={{ position:'fixed', inset:0, background:'#00000066', zIndex:200 }}/>
           {/* panel */}
           <div style={{
-            position:'fixed', top:0, right:0, bottom:0, width:'min(480px,100vw)',
+            position:'fixed', top:0, right:0, bottom:0,
+            width:'100%', maxWidth:480,
             background:T.surf, borderLeft:`1px solid ${T.border}`,
-            zIndex:201, overflowY:'auto', display:'flex', flexDirection:'column',
+            zIndex:201, overflowX:'hidden', overflowY:'auto', display:'flex', flexDirection:'column',
           }}>
             {/* panel header */}
-            <div style={{ padding:'16px 20px', borderBottom:`1px solid ${T.border}`, background:T.surf2, display:'flex', justifyContent:'space-between', alignItems:'center', flexShrink:0 }}>
+            <div style={{ padding:'14px 16px', borderBottom:`1px solid ${T.border}`, background:T.surf2, display:'flex', justifyContent:'space-between', alignItems:'center', flexShrink:0 }}>
               <div>
                 <div style={{ fontWeight:700, fontSize:16 }}>Add Your App</div>
                 <div style={{ fontSize:12, color:T.dim, marginTop:2 }}>Changes are session-only — download your config to save.</div>
               </div>
-              <button className="btn-secondary" style={{ padding:'4px 10px' }} onClick={closePanel}>✕</button>
+              <button className="btn-secondary" style={{ padding:'6px 8px', lineHeight:0 }} onClick={closePanel}><X size={14}/></button>
             </div>
 
-            <div style={{ padding:20, display:'flex', flexDirection:'column', gap:16, flex:1 }}>
+            <div style={{ padding:16, display:'flex', flexDirection:'column', gap:16, flex:1, minWidth:0 }}>
 
               {/* CSV Import / Sample */}
               <div style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:8, padding:'10px 14px', display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:8 }}>
@@ -1479,17 +1725,17 @@ export default function App() {
                 <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
                   <button className="btn-secondary" style={{ fontSize:12, padding:'5px 12px' }}
                     onClick={() => importCSVRef.current?.click()}>
-                    ⬆ Import CSV
+                    <Upload size={12} style={{verticalAlign:'middle',marginRight:4}}/>Import CSV
                   </button>
                   <button className="btn-secondary" style={{ fontSize:12, padding:'5px 12px' }}
                     onClick={() => downloadSampleCSV(false)}
                     title="Sample CSV for a cloud provider app">
-                    ⬇ Cloud Sample
+                    <Download size={12} style={{verticalAlign:'middle',marginRight:4}}/>Cloud Sample
                   </button>
                   <button className="btn-secondary" style={{ fontSize:12, padding:'5px 12px' }}
                     onClick={() => downloadSampleCSV(true)}
                     title="Sample CSV for an on-premises app">
-                    ⬇ On-Prem Sample
+                    <Download size={12} style={{verticalAlign:'middle',marginRight:4}}/>On-Prem Sample
                   </button>
                 </div>
                 <input ref={importCSVRef} type="file" accept=".csv" style={{ display:'none' }}
@@ -1614,6 +1860,115 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Workload Pattern */}
+              <div style={{ display:'flex', flexDirection:'column', gap:8 }}>
+                <div style={{ fontWeight:600, fontSize:13 }}>Workload Pattern</div>
+                <label style={{ display:'flex', flexDirection:'column', gap:4 }}>
+                  <span style={{ fontSize:12, color:T.dim }}>How does this workload run?</span>
+                  <select value={form.workload_pattern} onChange={e => setField('workload_pattern', e.target.value)}
+                    style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:6, padding:'8px 10px', color:T.text, fontSize:14, outline:'none', width:'100%', cursor:'pointer' }}>
+                    <option value="continuous">Continuous (24/7 — always on)</option>
+                    <option value="scheduled">Scheduled / Batch (nightly jobs, ETL)</option>
+                    <option value="ci_build">CI/CD Build (triggered by commits)</option>
+                    <option value="on_demand">On-Demand (user-triggered)</option>
+                  </select>
+                  <span style={{ fontSize:11, color:T.dim }}>Scheduled, CI/CD, and on-demand workloads can be time-shifted to cleaner grid hours.</span>
+                </label>
+              </div>
+
+              {/* Redundancy & Resilience */}
+              <div style={{ borderTop:`1px solid ${T.border}`, paddingTop:4 }}>
+                <div style={{ fontSize:12, color:T.dim, fontWeight:600, textTransform:'uppercase', letterSpacing:.5, marginBottom:12 }}>Redundancy &amp; Resilience</div>
+
+                {/* Mission Critical toggle */}
+                <label style={{ display:'flex', alignItems:'center', gap:10, cursor:'pointer', marginBottom:14 }}
+                       title="Is this app something the business cannot function without? Think: payments, hospital records, live trading. If yes, we always keep at least 2 servers running.">
+                  <input type="checkbox" checked={form.cacri_mission_critical}
+                    onChange={e => setField('cacri_mission_critical', e.target.checked)}
+                    style={{ width:16, height:16, accentColor:T.amber, cursor:'pointer' }}/>
+                  <span style={{ fontSize:14 }}>Mission Critical</span>
+                  <span style={{ fontSize:11, color:T.dim }}>ℹ</span>
+                </label>
+
+                <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12, marginBottom:14 }}>
+                  <label style={{ display:'flex', flexDirection:'column', gap:4 }}
+                         title="If this app crashes, how many minutes before it becomes a real problem? A blog can be down 30 minutes. A trading system: maybe 1 minute.">
+                    <span style={{ fontSize:12, color:T.dim }}>Recovery time (RTO) min ℹ</span>
+                    <input type="number" min={1} max={10080} value={form.cacri_rto_minutes}
+                      onChange={e => setField('cacri_rto_minutes', e.target.value)}
+                      style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:6, padding:'8px 10px', color:T.text, fontSize:14, outline:'none', width:'100%' }}/>
+                  </label>
+                  <label style={{ display:'flex', flexDirection:'column', gap:4 }}
+                         title="How long does it take to turn this type of server on from scratch? Faster boot means we can safely scale down more aggressively during quiet hours.">
+                    <span style={{ fontSize:12, color:T.dim }}>VM boot time (min) ℹ</span>
+                    <input type="number" min={0.5} max={60} step={0.5} value={form.cacri_vm_boot_minutes}
+                      onChange={e => setField('cacri_vm_boot_minutes', e.target.value)}
+                      style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:6, padding:'8px 10px', color:T.text, fontSize:14, outline:'none', width:'100%' }}/>
+                  </label>
+                </div>
+
+                {/* Failover share slider */}
+                <div style={{ marginBottom:14 }}>
+                  <div style={{ display:'flex', justifyContent:'space-between', marginBottom:4 }}>
+                    <span style={{ fontSize:12, color:T.dim }}
+                          title="If your main server fails, what percentage of users automatically switch to a backup? Higher means safer, but means you must keep more backup servers running.">
+                      Failover share ℹ
+                    </span>
+                    <span style={{ fontSize:13, fontWeight:700, color:T.green }}>{Math.round(form.cacri_failover_share * 100)}%</span>
+                  </div>
+                  <input type="range" min={0} max={1} step={0.01} value={form.cacri_failover_share}
+                    onChange={e => setField('cacri_failover_share', parseFloat(e.target.value))}
+                    style={{ width:'100%', accentColor:T.green, cursor:'pointer' }}/>
+                  <div style={{ display:'flex', justifyContent:'space-between', fontSize:10, color:T.dim, marginTop:2 }}>
+                    <span>0% — no failover</span>
+                    <span>100% — full failover</span>
+                  </div>
+                </div>
+
+                <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12, marginBottom:4 }}>
+                  <label style={{ display:'flex', flexDirection:'column', gap:4 }}
+                         title="How old is this hardware? Older hardware has less remaining life before it needs replacing, which affects the embodied carbon savings if servers are retired.">
+                    <span style={{ fontSize:12, color:T.dim }}>Hardware age (years) ℹ</span>
+                    <input type="number" min={0} max={20} step={0.5} value={form.cacri_server_age_years}
+                      onChange={e => setField('cacri_server_age_years', e.target.value)}
+                      style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:6, padding:'8px 10px', color:T.text, fontSize:14, outline:'none', width:'100%' }}/>
+                  </label>
+                  <label style={{ display:'flex', flexDirection:'column', gap:4 }}
+                         title="How many minutes before the busy period to start turning servers back on. Gives them time to be fully ready before the rush.">
+                    <span style={{ fontSize:12, color:T.dim }}>Warm-up buffer (min) ℹ</span>
+                    <input type="number" min={0} max={120} value={form.cacri_warmup_buffer_min}
+                      onChange={e => setField('cacri_warmup_buffer_min', e.target.value)}
+                      style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:6, padding:'8px 10px', color:T.text, fontSize:14, outline:'none', width:'100%' }}/>
+                  </label>
+                </div>
+              </div>
+
+              {/* Peak Hours */}
+              <div style={{ borderTop:`1px solid ${T.border}`, paddingTop:4 }}>
+                <div style={{ fontSize:12, color:T.dim, fontWeight:600, textTransform:'uppercase', letterSpacing:.5, marginBottom:4 }}>Peak Hours <span style={{ fontWeight:400, textTransform:'none', letterSpacing:0 }}>(optional)</span></div>
+                <div style={{ fontSize:11, color:T.dim, marginBottom:12 }}>
+                  The busiest part of the day. Leave blank for 24/7 flat — we will still check if any servers can be permanently retired.
+                </div>
+                <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12, marginBottom:12 }}>
+                  <label style={{ display:'flex', flexDirection:'column', gap:4 }}
+                         title="The hour the busy period starts (0 = midnight, 8 = 8am, 15 = 3pm)">
+                    <span style={{ fontSize:12, color:T.dim }}>Peak start (0–23) ℹ</span>
+                    <input type="number" min={0} max={23} step={1} placeholder="e.g. 8"
+                      value={form.cacri_peak_start_hr}
+                      onChange={e => setField('cacri_peak_start_hr', e.target.value)}
+                      style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:6, padding:'8px 10px', color:T.text, fontSize:14, outline:'none', width:'100%' }}/>
+                  </label>
+                  <label style={{ display:'flex', flexDirection:'column', gap:4 }}
+                         title="The hour the busy period ends (17 = 5pm, 23 = 11pm). Servers scale back down after this.">
+                    <span style={{ fontSize:12, color:T.dim }}>Peak end (0–23) ℹ</span>
+                    <input type="number" min={0} max={23} step={1} placeholder="e.g. 17"
+                      value={form.cacri_peak_end_hr}
+                      onChange={e => setField('cacri_peak_end_hr', e.target.value)}
+                      style={{ background:T.surf2, border:`1px solid ${T.border}`, borderRadius:6, padding:'8px 10px', color:T.text, fontSize:14, outline:'none', width:'100%' }}/>
+                  </label>
+                </div>
+              </div>
+
               {formError && (
                 <div style={{ padding:'10px 14px', background:T.red+'22', border:`1px solid ${T.red}`, borderRadius:6, fontSize:13, color:T.red }}>
                   {formError}
@@ -1622,21 +1977,31 @@ export default function App() {
             </div>
 
             {/* panel footer */}
-            <div style={{ padding:'16px 20px', borderTop:`1px solid ${T.border}`, background:T.surf2, display:'flex', gap:8, flexShrink:0, flexWrap:'wrap' }}>
+            <div style={{ padding:'14px 16px', borderTop:`1px solid ${T.border}`, background:T.surf2, display:'flex', gap:8, flexShrink:0, flexWrap:'wrap' }}>
               <button className="btn-primary" style={{ flex:1, minWidth:120 }}
                 disabled={formLoading || !form.provider || !form.region || !form.app_name || (form.provider !== 'On-Premises' && !form.server_type)}
                 onClick={submitCustomApp}>
-                {formLoading ? 'Calculating…' : '⚡ Calculate SCI'}
+                {formLoading ? 'Calculating…' : <><Zap size={13} style={{verticalAlign:'middle',marginRight:4}}/>Calculate SCI</>}
               </button>
               <button className="btn-secondary" onClick={exportCSV}
                 title="Download current form as CSV">
-                ⬇ Export
+                <Download size={13} style={{verticalAlign:'middle',marginRight:4}}/>Export
               </button>
               <button className="btn-secondary" onClick={closePanel}>Cancel</button>
             </div>
           </div>
         </>
       )}
+
+      {/* FOOTER */}
+      <footer style={{ padding:'14px 24px', borderTop:`1px solid ${T.border}`, display:'flex', alignItems:'center', justifyContent:'space-between', flexWrap:'wrap', gap:12, marginTop:40 }}>
+        <span style={{ fontSize:13, color:T.dim }}>© {new Date().getFullYear()} FairScore by PrakCode Tech. All rights reserved.</span>
+        <a href="mailto:info@fairscore.app?subject=Feedback" style={{ fontSize:13, color:T.dim, textDecoration:'none', transition:'color .15s' }}
+          onMouseEnter={e => e.target.style.color=T.green}
+          onMouseLeave={e => e.target.style.color=T.dim}>
+          Send feedback
+        </a>
+      </footer>
     </>
   );
 }

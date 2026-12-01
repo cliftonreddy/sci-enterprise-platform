@@ -58,7 +58,8 @@
       "fallback_intensity_gco2_kwh": 27,
       "renewable_percent": 99,
       "typical_best_hours": "Any hour — hydro baseload",
-      "notes": "Quebec hydro — one of the cleanest grids globally. EIA fallback: ISO-NE (New England), closest US BA."
+      "notes": "Quebec hydro — one of the cleanest grids globally. EIA fallback: ISO-NE (New England), closest US BA.",
+      "em_zone": "CA-QC"
     },
     {
       "name": "ca-west-1",
@@ -70,7 +71,8 @@
       "fallback_intensity_gco2_kwh": 540,
       "renewable_percent": 25,
       "typical_best_hours": "10:00-16:00 local (wind+solar)",
-      "notes": "Alberta grid — gas and coal dominant. EIA fallback: BPAT (Bonneville, closest US BA)."
+      "notes": "Alberta grid — gas and coal dominant. EIA fallback: BPAT (Bonneville, closest US BA).",
+      "em_zone": "CA-AB"
     },
     {
       "name": "eu-west-1",
@@ -81,7 +83,8 @@
       "fallback_intensity_gco2_kwh": 290,
       "renewable_percent": 65,
       "typical_best_hours": "10:00-16:00 local (wind dominant)",
-      "notes": "Wind-heavy grid"
+      "notes": "Wind-heavy grid",
+      "em_zone": "IE"
     },
     {
       "name": "eu-west-2",
@@ -92,7 +95,8 @@
       "fallback_intensity_gco2_kwh": 231,
       "renewable_percent": 55,
       "typical_best_hours": "10:00-15:00 local (wind+solar)",
-      "notes": "UK National Grid — significant wind and nuclear"
+      "notes": "UK National Grid — significant wind and nuclear",
+      "em_zone": "GB"
     },
     {
       "name": "eu-west-3",
@@ -103,7 +107,8 @@
       "fallback_intensity_gco2_kwh": 56,
       "renewable_percent": 92,
       "typical_best_hours": "Any hour — nuclear baseload",
-      "notes": "Nuclear-dominant grid — extremely low carbon"
+      "notes": "Nuclear-dominant grid — extremely low carbon",
+      "em_zone": "FR"
     },
     {
       "name": "eu-central-1",
@@ -114,7 +119,8 @@
       "fallback_intensity_gco2_kwh": 390,
       "renewable_percent": 48,
       "typical_best_hours": "11:00-15:00 local (solar peak)",
-      "notes": "Transitioning from coal, strong solar"
+      "notes": "Transitioning from coal, strong solar",
+      "em_zone": "DE"
     },
     {
       "name": "eu-central-2",
@@ -125,7 +131,8 @@
       "fallback_intensity_gco2_kwh": 32,
       "renewable_percent": 95,
       "typical_best_hours": "Any hour — hydro+nuclear baseload",
-      "notes": "Swiss grid — hydro and nuclear dominant"
+      "notes": "Swiss grid — hydro and nuclear dominant",
+      "em_zone": "CH"
     },
     {
       "name": "eu-north-1",
@@ -136,7 +143,8 @@
       "fallback_intensity_gco2_kwh": 13,
       "renewable_percent": 98,
       "typical_best_hours": "Any hour — hydro+wind baseload",
-      "notes": "Nordic hydro — one of the cleanest grids in the world"
+      "notes": "Nordic hydro — one of the cleanest grids in the world",
+      "em_zone": "SE"
     },
     {
       "name": "eu-south-1",
@@ -147,7 +155,8 @@
       "fallback_intensity_gco2_kwh": 290,
       "renewable_percent": 50,
       "typical_best_hours": "10:00-15:00 local (solar peak)",
-      "notes": "Italy north — solar and hydro mix"
+      "notes": "Italy north — solar and hydro mix",
+      "em_zone": "IT-NO"
     },
     {
       "name": "ap-northeast-1",
@@ -158,7 +167,8 @@
       "fallback_intensity_gco2_kwh": 480,
       "renewable_percent": 22,
       "typical_best_hours": "10:00-14:00 local (solar peak)",
-      "notes": "Gas and coal heavy; some nuclear returning post-Fukushima"
+      "notes": "Gas and coal heavy; some nuclear returning post-Fukushima",
+      "em_zone": "JP-TK"
     },
     {
       "name": "ap-northeast-2",
@@ -169,7 +179,8 @@
       "fallback_intensity_gco2_kwh": 415,
       "renewable_percent": 28,
       "typical_best_hours": "10:00-14:00 local (solar peak)",
-      "notes": "Coal and nuclear dominant"
+      "notes": "Coal and nuclear dominant",
+      "em_zone": "KR"
     },
     {
       "name": "ap-northeast-3",
@@ -191,7 +202,8 @@
       "fallback_intensity_gco2_kwh": 713,
       "renewable_percent": 20,
       "typical_best_hours": "11:00-15:00 local (solar peak)",
-      "notes": "Coal-heavy grid; India is rapidly adding solar"
+      "notes": "Coal-heavy grid; India is rapidly adding solar",
+      "em_zone": "IN-WE"
     },
     {
       "name": "ap-south-2",
@@ -213,7 +225,8 @@
       "fallback_intensity_gco2_kwh": 580,
       "renewable_percent": 12,
       "typical_best_hours": "12:00-14:00 local (limited solar)",
-      "notes": "Gas-heavy, limited renewables"
+      "notes": "Gas-heavy, limited renewables",
+      "em_zone": "SG"
     },
     {
       "name": "ap-southeast-2",
@@ -224,7 +237,8 @@
       "fallback_intensity_gco2_kwh": 620,
       "renewable_percent": 28,
       "typical_best_hours": "10:00-15:00 local (solar peak)",
-      "notes": "NSW grid — coal dominant but solar growing rapidly"
+      "notes": "NSW grid — coal dominant but solar growing rapidly",
+      "em_zone": "AU-NSW"
     },
     {
       "name": "ap-southeast-3",
@@ -251,13 +265,14 @@
     {
       "name": "sa-east-1",
       "provider": "AWS",
-      "location": "São Paulo, Brazil",
+      "location": "S\u00c3\u00a3o Paulo, Brazil",
       "watttime_region": null,
       "electricity_maps_zone": "BR-CS",
       "fallback_intensity_gco2_kwh": 74,
       "renewable_percent": 85,
       "typical_best_hours": "Any hour — hydro dominant",
-      "notes": "Brazil hydro grid — very low carbon intensity"
+      "notes": "Brazil hydro grid — very low carbon intensity",
+      "em_zone": "BR-S"
     },
     {
       "name": "me-south-1",
@@ -421,7 +436,8 @@
       "fallback_intensity_gco2_kwh": 231,
       "renewable_percent": 55,
       "typical_best_hours": "10:00-15:00 local (wind+solar)",
-      "notes": "UK National Grid — significant wind and nuclear"
+      "notes": "UK National Grid — significant wind and nuclear",
+      "em_zone": "GB"
     },
     {
       "name": "ukwest",
@@ -432,7 +448,8 @@
       "fallback_intensity_gco2_kwh": 231,
       "renewable_percent": 55,
       "typical_best_hours": "10:00-15:00 local",
-      "notes": "Same UK National Grid as uksouth"
+      "notes": "Same UK National Grid as uksouth",
+      "em_zone": "GB"
     },
     {
       "name": "northeurope",
@@ -443,7 +460,8 @@
       "fallback_intensity_gco2_kwh": 290,
       "renewable_percent": 65,
       "typical_best_hours": "10:00-16:00 local (wind dominant)",
-      "notes": "Wind-heavy Irish grid"
+      "notes": "Wind-heavy Irish grid",
+      "em_zone": "IE"
     },
     {
       "name": "westeurope",
@@ -454,7 +472,8 @@
       "fallback_intensity_gco2_kwh": 310,
       "renewable_percent": 58,
       "typical_best_hours": "12:00-15:00 local (solar+wind)",
-      "notes": "Wind and solar mix"
+      "notes": "Wind and solar mix",
+      "em_zone": "NL"
     },
     {
       "name": "francecentral",
@@ -465,7 +484,8 @@
       "fallback_intensity_gco2_kwh": 56,
       "renewable_percent": 92,
       "typical_best_hours": "Any hour — nuclear baseload",
-      "notes": "Nuclear-dominant — extremely low carbon"
+      "notes": "Nuclear-dominant — extremely low carbon",
+      "em_zone": "FR"
     },
     {
       "name": "germanywestcentral",
@@ -476,18 +496,20 @@
       "fallback_intensity_gco2_kwh": 390,
       "renewable_percent": 48,
       "typical_best_hours": "11:00-15:00 local (solar peak)",
-      "notes": "Transitioning from coal, strong solar"
+      "notes": "Transitioning from coal, strong solar",
+      "em_zone": "DE"
     },
     {
       "name": "swedencentral",
       "provider": "Azure",
-      "location": "Gävle, Sweden",
+      "location": "G\u00c3\u00a4vle, Sweden",
       "watttime_region": null,
       "electricity_maps_zone": "SE",
       "fallback_intensity_gco2_kwh": 13,
       "renewable_percent": 98,
       "typical_best_hours": "Any hour — hydro+wind baseload",
-      "notes": "Nordic hydro — one of the cleanest grids in the world"
+      "notes": "Nordic hydro — one of the cleanest grids in the world",
+      "em_zone": "SE"
     },
     {
       "name": "switzerlandnorth",
@@ -498,7 +520,8 @@
       "fallback_intensity_gco2_kwh": 32,
       "renewable_percent": 95,
       "typical_best_hours": "Any hour — hydro+nuclear baseload",
-      "notes": "Swiss grid — extremely clean"
+      "notes": "Swiss grid — extremely clean",
+      "em_zone": "CH"
     },
     {
       "name": "norwayeast",
@@ -509,7 +532,8 @@
       "fallback_intensity_gco2_kwh": 17,
       "renewable_percent": 98,
       "typical_best_hours": "Any hour — hydro baseload",
-      "notes": "Norwegian hydro — near-zero carbon"
+      "notes": "Norwegian hydro — near-zero carbon",
+      "em_zone": "NO"
     },
     {
       "name": "japaneast",
@@ -591,7 +615,7 @@
     {
       "name": "brazilsouth",
       "provider": "Azure",
-      "location": "São Paulo, Brazil",
+      "location": "S\u00c3\u00a3o Paulo, Brazil",
       "watttime_region": null,
       "electricity_maps_zone": "BR-CS",
       "fallback_intensity_gco2_kwh": 74,
@@ -705,7 +729,8 @@
       "fallback_intensity_gco2_kwh": 27,
       "renewable_percent": 99,
       "typical_best_hours": "Any hour — hydro baseload",
-      "notes": "Quebec hydro — Google's cleanest North American region. EIA fallback: ISO-NE (closest US BA)."
+      "notes": "Quebec hydro — Google's cleanest North American region. EIA fallback: ISO-NE (closest US BA).",
+      "em_zone": "CA-QC"
     },
     {
       "name": "northamerica-northeast2",
@@ -717,7 +742,8 @@
       "fallback_intensity_gco2_kwh": 100,
       "renewable_percent": 93,
       "typical_best_hours": "Any hour — nuclear+hydro baseload",
-      "notes": "Ontario grid — nuclear and hydro dominant. EIA fallback: NYISO (closest US BA)."
+      "notes": "Ontario grid — nuclear and hydro dominant. EIA fallback: NYISO (closest US BA).",
+      "em_zone": "CA-ON"
     },
     {
       "name": "europe-west1",
@@ -728,7 +754,8 @@
       "fallback_intensity_gco2_kwh": 167,
       "renewable_percent": 72,
       "typical_best_hours": "11:00-15:00 local (solar+wind)",
-      "notes": "Belgium grid — nuclear and renewables"
+      "notes": "Belgium grid — nuclear and renewables",
+      "em_zone": "BE"
     },
     {
       "name": "europe-west2",
@@ -739,7 +766,8 @@
       "fallback_intensity_gco2_kwh": 231,
       "renewable_percent": 55,
       "typical_best_hours": "10:00-15:00 local (wind+solar)",
-      "notes": "UK National Grid"
+      "notes": "UK National Grid",
+      "em_zone": "GB"
     },
     {
       "name": "europe-west3",
@@ -750,7 +778,8 @@
       "fallback_intensity_gco2_kwh": 390,
       "renewable_percent": 48,
       "typical_best_hours": "11:00-15:00 local (solar peak)",
-      "notes": "Transitioning from coal"
+      "notes": "Transitioning from coal",
+      "em_zone": "DE"
     },
     {
       "name": "europe-west4",
@@ -761,7 +790,8 @@
       "fallback_intensity_gco2_kwh": 310,
       "renewable_percent": 58,
       "typical_best_hours": "12:00-15:00 local (solar+wind)",
-      "notes": "Wind and solar mix"
+      "notes": "Wind and solar mix",
+      "em_zone": "NL"
     },
     {
       "name": "europe-west6",
@@ -772,7 +802,8 @@
       "fallback_intensity_gco2_kwh": 32,
       "renewable_percent": 95,
       "typical_best_hours": "Any hour — hydro+nuclear baseload",
-      "notes": "Swiss grid — extremely clean"
+      "notes": "Swiss grid — extremely clean",
+      "em_zone": "CH"
     },
     {
       "name": "europe-north1",
@@ -783,7 +814,8 @@
       "fallback_intensity_gco2_kwh": 95,
       "renewable_percent": 85,
       "typical_best_hours": "Any hour — hydro+nuclear+wind",
-      "notes": "Nordic grid — very clean"
+      "notes": "Nordic grid — very clean",
+      "em_zone": "FI"
     },
     {
       "name": "europe-southwest1",
@@ -794,7 +826,8 @@
       "fallback_intensity_gco2_kwh": 180,
       "renewable_percent": 68,
       "typical_best_hours": "10:00-15:00 local (solar peak)",
-      "notes": "Spain — strong wind and solar"
+      "notes": "Spain — strong wind and solar",
+      "em_zone": "ES"
     },
     {
       "name": "asia-northeast1",
@@ -920,7 +953,7 @@
     {
       "name": "southamerica-east1",
       "provider": "GCP",
-      "location": "São Paulo, Brazil",
+      "location": "S\u00c3\u00a3o Paulo, Brazil",
       "watttime_region": null,
       "electricity_maps_zone": "BR-CS",
       "fallback_intensity_gco2_kwh": 74,
